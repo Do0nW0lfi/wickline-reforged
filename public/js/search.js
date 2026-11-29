@@ -1,3 +1,4 @@
+import { rememberName } from './names.js';
 import { searchCrypto, searchYahoo, warmSymbolLists, parseSymbol } from './datafeed.js';
 import { isServerMode } from './env.js';
 import { $, esc } from './util.js';
@@ -194,6 +195,7 @@ export class SymbolSearch {
     const r = this.rows[i];
     if (!r) return;
     this.close();
+    if (r.name && parseSymbol(r.full).source === 'YAHOO') rememberName(r.full, r.name); // so the watchlist can show it
     this.onSelect(r.full, this.mode);
   }
 

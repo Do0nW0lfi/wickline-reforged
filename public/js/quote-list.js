@@ -1,12 +1,16 @@
 // A live-updating list of symbols with last price and change (used by the watchlist and Markets).
 // The watchlist's version also has sections (named groups that collapse) and drag-to-reorder.
 
-import { QuoteStream, displayTicker, sourceName } from './datafeed.js';
+import { QuoteStream, displayTicker } from './datafeed.js';
+import { nameFor, rememberName } from './names.js';
+import { flagColor } from './flags.js';
+import { openFlagMenu } from './flag-menu.js';
 import { esc, formatNumber, smartDecimals, fixed } from './util.js';
 import { t } from './i18n.js';
 
 const ICON_STAR = '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="currentColor"/></svg>';
 const ICON_ARROW = '<svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_FLAG = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M6 3v18M6 4.5h11l-2.5 4 2.5 4H6" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 const DRAG_START = 5; // pixels the pointer moves before a press becomes a drag
 
 export class QuoteList {
@@ -14,6 +18,7 @@ export class QuoteList {
    * opts: onSelect(full), onRemove(full) → shows ×, onStar(full) + isStarred(full) → shows ☆,
    *       empty: text when the list is empty,
    *       onMove(from, to): rows can be dragged; the entry at index `from` goes before the one at `to`,
+   *       flagOf(full) → a flag id or null, onFlag(full, id | null) → a flag button on every row (the watchlist's),
    *       sections: { onToggle(name), onRename(name, newName), onRemove(name) } for section rows.
    */
   constructor(el, opts) {
@@ -35,6 +40,12 @@ export class QuoteList {
       const row = e.target.closest('.wl-row');
       if (!row) return;
       if (e.target.closest('.wl-del')) { this.opts.onRemove?.(row.dataset.sym); return; }
+      const flag = e.target.closest('.wl-flag');
+      if (flag) {
+        const sym = row.dataset.sym;
+        openFlagMenu(flag, this.opts.flagOf?.(sym) ?? null, (id) => { this.opts.onFlag?.(sym, id); this.refreshFlags(); });
+        return;
+      }
       if (e.target.closest('.wl-star')) { this.opts.onStar?.(row.dataset.sym); this.refreshStars(); return; }
       this.opts.onSelect(row.dataset.sym);
     });
@@ -80,7 +91,7 @@ export class QuoteList {
       return `
       <div class="wl-row${it.full === this.active ? ' active' : ''}" data-i="${i}" data-sym="${esc(it.full)}" title="${esc(it.name || '')}"${hidden ? ' hidden' : ''}>
         ${this.opts.onMove ? '<span class="wl-grip" aria-hidden="true"></span>' : ''}
-        <span class="wl-sym"><b>${esc(displayTicker(it.full))}</b><small>${esc(it.name || sourceName(it.full))}</small></span>
+        <span class="wl-sym">${this.tickerHtml(it.full)}<small>${esc(it.name || nameFor(it.full))}</small></span>
         <span class="wl-price">—</span>
         <span class="wl-chg">—</span>
         ${onRemove ? `<button class="wl-del" title="${t('common.remove')}" aria-label="${t('common.remove')}">×</button>` : ''}
@@ -90,6 +101,27 @@ export class QuoteList {
     this.el.scrollTop = scroll;
     for (const [full, q] of this.quotes) this.paint(full, q, false);
     this.refreshStars();
+    this.refreshFlags();
+  }
+
+  /** The ticker line: the ticker and (in the watchlist) the flag button. */
+  tickerHtml(full) {
+    const b = `<b>${esc(displayTicker(full))}</b>`;
+    if (!this.opts.onFlag) return b;
+    return `<span class="wl-t">${b}<button class="wl-flag" title="${esc(t('wl.flag.title'))}" aria-label="${esc(t('wl.flag.title'))}">${ICON_FLAG}</button></span>`;
+  }
+
+  /** Shows each row's flag: its color on the button and a stripe at the row's edge. */
+  refreshFlags() {
+    if (!this.opts.onFlag) return;
+    for (const row of this.el.querySelectorAll('.wl-row')) {
+      const id = this.opts.flagOf?.(row.dataset.sym) ?? null;
+      const color = flagColor(id);
+      row.classList.toggle('flagged', !!color);
+      if (color) row.style.setProperty('--fc', color); else row.style.removeProperty('--fc');
+      const btn = row.querySelector('.wl-flag');
+      if (btn) btn.title = btn.ariaLabel = color ? t(`wl.flag.${id}`) : t('wl.flag.title');
+    }
   }
 
   /** Turns a section's name into a text box (Enter or leaving it saves, Esc cancels). */
@@ -202,6 +234,11 @@ export class QuoteList {
     const prev = this.quotes.get(full);
     const next = { ...prev, ...q, precision: q.precision ?? prev?.precision };
     this.quotes.set(full, next);
+    if (q.name) { // a name that came with the price: shown under the ticker, and remembered
+      rememberName(full, q.name);
+      const small = this.el.querySelector(`.wl-row[data-sym="${CSS.escape(full)}"] .wl-sym small`);
+      if (small && !this.items.find((i) => i.full === full)?.name) small.textContent = nameFor(full);
+    }
     this.paint(full, next, prev && prev.price !== q.price ? (q.price > prev.price ? 'up' : 'down') : false);
   }
 

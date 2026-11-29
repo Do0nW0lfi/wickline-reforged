@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../server.mjs';
+import { resolveSettingsPath } from '../lib/settings-file.mjs';
 import { setupProxy } from './proxy.mjs';
 import { setupUpdater } from './updater.mjs';
 
@@ -36,18 +37,19 @@ let mainWindow = null;
 
 async function startLocalServer() {
   const dataDir = path.join(app.getPath('userData'), 'history'); // downloaded history (lib/history.mjs)
+  const settingsFile = resolveSettingsPath(process.argv.slice(1), process.env); // WICKLINE_SETTINGS_FILE or --settings <file>
   // A port can be taken by another program, or reserved by Windows (Hyper-V, WSL and Docker reserve
   // ranges, and listening there fails with EACCES): try the next one. The ports are tried in the same
   // order every time, so the app lands on the same one again and its saved data is still there.
   for (let p = PREFERRED_PORT; p < PREFERRED_PORT + 20; p++) {
     try {
-      const { port } = await startServer({ port: p, host: '127.0.0.1', dataDir });
+      const { port } = await startServer({ port: p, host: '127.0.0.1', dataDir, settingsFile });
       return `http://127.0.0.1:${port}`;
     } catch (e) {
       console.warn(`Port ${p} is not available (${e.code || e.message}), trying the next one.`);
     }
   }
-  const { port } = await startServer({ port: 0, host: '127.0.0.1', dataDir });
+  const { port } = await startServer({ port: 0, host: '127.0.0.1', dataDir, settingsFile });
   return `http://127.0.0.1:${port}`;
 }
 

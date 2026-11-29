@@ -153,11 +153,13 @@ A free, open-source charting platform.
 - **Magnet:** the magnet button in the drawing toolbar cycles **off → weak → strong**. Weak snaps a point you place or drag to the bar's open, high, low or close when the pointer is close to it; strong always snaps to the nearest of the four. A ring shows where it is snapping.
 - **Fib retracement settings:** the gear on a selected Fib opens its levels and options. Change a level's number (0.5 is 50%; "50%" works too), color, or turn it off; add or remove levels; show or hide the trend line, level numbers, prices and the background; extend the lines to the left or right; and space the levels on a log scale.
 - **Line style:** a selected trend line, ray, extended line, arrow, channel or level line can be solid, dashed or dotted, and any thickness from 1 to 20 px, from the drawing's toolbar.
+- **Templates:** the template button in a drawing's toolbar (next to the pencil) keeps the look of a tool: color, line style and thickness, arrow size, label switch, or a Fib's levels and options. Every tool has a **default**, which every new drawing of that tool starts with (use ⟳ on the Default row to take the selected drawing's look; × goes back to the built-in look), and up to **5 custom templates** with names of your own: save the selected drawing's look as a new one, click a template to apply it to the selected drawing, ⟳ to overwrite it with the current look, ✎ to rename, × to delete. Templates are shared by all charts, saved in the settings (so they go into the settings file too), and apply to the tool only, not to drawings you already made. The Measure tool has no look to save.
 - **Level lines on demand:** hold **Shift** while placing or dragging a trend line, ray, extended line, arrow or channel and it snaps to exactly 0°.
 - **Price alerts:** crossing, crossing up or crossing down. You get a sound, an on-screen message and an optional desktop notification. Create them from a horizontal line with one click.
 
 **Everything else**
-- Watchlist with live prices: drag symbols into any order, and group them into your own sections (add one with the button next to +, double-click its name to rename it, click it to collapse it).
+- Watchlist with live prices: drag symbols into any order, and group them into your own sections (add one with the button next to +, double-click its name to rename it, click it to collapse it). Keep several watchlists: the menu above the list switches between them, and the buttons next to it add, rename and delete one (up to 50). Each list has its own symbols and sections. A watchlist saved by an earlier version becomes the first list. Drag the dividers in the column header (Symbol | Last | Chg%) to set the column widths, and the panel's left edge to make the whole panel wider or narrower; double-click a divider or the edge to reset. The widths are saved, and apply to Markets as well. The panel can be made very narrow (down to 170 px): the columns then shrink together and the texts are cut off with “…”. Under each ticker the watchlist shows the name of the instrument (company, index or fund name; the coin's name for crypto, or the pair such as “WIF / USDT”), not the data source. Names that came with a quote are remembered, so the list shows them right away next time. **Flags:** hover a row and click the small flag next to the ticker to flag it in one of six colors (red, orange, yellow, green, blue, purple) or remove the flag; flagged rows get a colored stripe. A symbol has one flag in all watchlists.
+- **Watermark:** every chart shows the symbol in pale letters in the middle of the chart (ticker, with the instrument's name below it), and, if you want, a text of your own in the same pale look at the top. The top text is the same for every symbol (for example “Paper account” or a reminder); set it, and switch the name off if you don't want it, in Settings (the gear) under *Chart watermark*. The changes show in every chart as you type. The top text sits a little below the chart's top edge (5% of its height); the text keeps to the chart's width and gets smaller in small charts.
 - Saves your layout, charts, drawings, scripts and alerts on your computer.
 - Shareable links, such as `/#s=YAHOO:AAPL&tf=1D`.
 - Save the chart as a PNG.
@@ -499,12 +501,33 @@ Web app (public/, plain static files), in the window or any browser:
 | `lib/tz.mjs`, `lib/clean-bars.mjs`, `lib/search-aliases.mjs` | Each bar at its own day's exchange offset (daylight saving); cleaning Yahoo's bars (bad prints, forex closes and one-price minutes, stale histories); extra search answers (XAUUSD → gold futures). |
 | `public/js/point-editor.js`, `favorite-tools.js` | A drawing's exact prices, dates and label; favorite drawing tools and their floating bar. |
 | `public/js/drawings.js`, `primitives.js` | Drawing tools, shaded bands and the countdown, drawn through the chart library's plugin API. |
-| `public/js/markets.js`, `market-browser.js`, `quote-list.js`, `watchlist.js`, `alerts.js`, `search.js` | Markets catalog, the fast-scrolling markets list, the watchlist (its order and sections), alerts, symbol search. |
+| `public/js/markets.js`, `market-browser.js`, `quote-list.js`, `watchlist.js`, `watchlists.js`, `side-resize.js`, `alerts.js`, `search.js` | Markets catalog, the fast-scrolling markets list, the watchlist (its order and sections), alerts, symbol search. |
 | `public/js/screener.js`, `heatmap.js`, `news.js` | The Screener, Heatmap (a squarified treemap) and News panels. |
 | `public/js/options.js`, `lib/options.mjs` | The Options panel, and its option chains: Yahoo's and Deribit's in one shape, with Black-Scholes Greeks, implied volatility, expected move, put/call ratios, max pain and unusual activity (pure, unit-tested). |
 | `public/js/paper.js`, `trading.js` | Paper trading: the simulated account (orders, fills, stops, P&L) and the Paper trading panel. Bar replay lives in `chart-view.js`. |
 
 Charts are rendered with [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/), an open-source (Apache-2.0) charting library.
+
+### Settings in a file
+
+[#settings-in-a-file](#settings-in-a-file)
+
+By default Wickline keeps its settings, watchlist, drawings, scripts and alerts in the browser (or the desktop app's profile). With the server (`npm start` or the desktop app) you can keep them in a file at a path you choose:
+
+```
+WICKLINE_SETTINGS_FILE=/home/me/wickline-settings.json npm start
+npm start -- --settings "D:\Daten\wickline-settings.json"
+```
+
+On Windows (cmd): `set WICKLINE_SETTINGS_FILE=D:\Daten\wickline-settings.json` and then `npm start`. A path ending in a slash (or an existing folder) gets `wickline-settings.json` inside it; `~` is your home folder.
+
+- The page loads the file before the app starts, and saves every change back a moment later. The file is one JSON object with the same `wickline.*` entries the browser would hold.
+- **First run with a file:** if the file is empty or missing, what the browser already has is written to it. After that, the file wins.
+- Any browser, port or the desktop app that uses the same server setting sees the same settings. Changes in two open tabs: the last save wins.
+- A file that can't be read is left alone (nothing is overwritten); the app then runs from the browser's own storage.
+- It includes everything stored under `wickline.*`, also keys you entered such as a Twelve Data key, so keep the file private.
+- Only the page the server itself serves can read or write the file, and only when opened as `localhost` or by IP address.
+- Without the setting nothing changes, and a static site (no server) keeps using the browser's storage.
 
 ## Data notes and limits
 
@@ -528,7 +551,7 @@ Charts are rendered with [TradingView Lightweight Charts™](https://www.trading
 - **News** comes from the outlets' public RSS feeds. Wickline shows each headline and links to the article on the outlet's site. The economic and earnings calendars come from Yahoo (unofficial, like its prices), and Fed meeting dates from the Federal Reserve's website. Yahoo's free data has no forecasts for most releases (none outside the US), so that column usually stays empty. Earnings outside the US show EPS in the company's own currency and market caps converted to dollars. A few countries' releases have no fixed day yet; those show as "TBC".
 - **Alerts** are checked while Wickline is open (the app or a browser tab). Nothing runs in the cloud.
 - **Paper trading** fills orders while Wickline is open, at the prices it receives. When the price moves past a level between two live trades, a limit order (or take profit) fills at its own price and a stop (or stop loss) fills at the next trade, like a real stop would with slippage. In a replay it walks each candle open → low → high → close for a rising candle (open → high → low → close for a falling one), and fills a gap at the open. P&L is in each market's own currency and isn't converted.
-- **Storage:** settings, watchlist, drawings, scripts and alerts stay on your computer. They're kept in the desktop app's profile, or in the browser's `localStorage` for the website.
+- **Storage:** settings, watchlist, drawings, scripts and alerts stay on your computer. They're kept in the desktop app's profile, or in the browser's `localStorage` for the website. To keep them in a file of your choice instead, see [Settings in a file](#settings-in-a-file).
 
 **This is not financial advice.** Data can be delayed or wrong; don't rely on it for trading decisions.
 

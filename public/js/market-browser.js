@@ -1,7 +1,8 @@
 // The Markets panel list: handles thousands of instruments by only drawing the rows on screen,
 // and only streams live prices for the rows you can see.
 
-import { QuoteStream, displayTicker, sourceName } from './datafeed.js';
+import { QuoteStream, displayTicker } from './datafeed.js';
+import { nameFor } from './names.js';
 import { esc, formatNumber, smartDecimals, fixed } from './util.js';
 import { t, locale } from './i18n.js';
 
@@ -136,7 +137,7 @@ export class MarketBrowser {
     const chg = Number.isFinite(change) ? `${change >= 0 ? '+' : ''}${fixed(change, 2)}%` : '—';
     const starred = this.opts.isStarred?.(r.full);
     return `<div class="wl-row${r.full === this.active ? ' active' : ''}" data-sym="${esc(r.full)}" style="top:${i * ROW_H}px" title="${esc(r.name || '')}">
-      <span class="wl-sym"><b>${esc(r.ticker || displayTicker(r.full))}</b><small>${esc(r.name || sourceName(r.full))}</small></span>
+      <span class="wl-sym"><b>${esc(r.ticker || displayTicker(r.full))}</b><small>${esc(r.name || nameFor(r.full))}</small></span>
       <span class="wl-price">${Number.isFinite(price) ? formatNumber(price, prec) : '—'}</span>
       <span class="wl-chg${Number.isFinite(change) ? (change >= 0 ? ' up' : ' down') : ''}">${chg}</span>
       <button class="wl-star${starred ? ' on' : ''}" title="${t('mk.watchToggleTitle')}" aria-label="${t('mk.watchToggleAria')}">${ICON_STAR}</button>

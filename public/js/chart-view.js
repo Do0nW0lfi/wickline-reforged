@@ -9,13 +9,18 @@ import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLab
 import { DrawingLayer, DRAW_COLORS, SYMBOL_SIZE, TOOLS, isSymbol } from './drawings.js';
 import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './entry-visibility.js';
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
+import { templates } from './templates.js';
+import { getWatermark, watermarkOptions } from './watermark.js';
+import { nameFor } from './names.js';
+import { hasTemplates } from './draw-templates.js';
+import { closeTemplateMenu, openTemplateMenu, redrawTemplateMenu, refreshTemplateMenu, templateMenuId } from './template-menu.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
 import { BandFill, Countdown, TradeLines } from './primitives.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
-import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma } from './util.js';
+import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
 import { startDownload, whenDownloaded, formatBytes } from './history.js';
 
@@ -40,9 +45,13 @@ export const THEMES = {
 
 let currentTheme = 'dark';
 const VIEWS = new Set();
+templates.onChange(redrawTemplateMenu); // a change in one chart's menu shows in the open one
 // Test hook for the end-to-end tests (test/e2e.mjs), only when the page is opened with ?e2e.
 if (typeof location !== "undefined" && new URLSearchParams(location.search).has("e2e")) window.__wickline = { views: () => [...VIEWS] };
 export const currentThemeName = () => currentTheme;
+
+/** The watermark settings changed: every chart shows them. */
+export function refreshWatermarks() { for (const v of VIEWS) v.updateWatermark(); }
 
 function chartOptions(themeName) {
   const t = THEMES[themeName];
@@ -175,6 +184,7 @@ const strokeIcon = (style) => `<svg viewBox="0 0 24 24" width="18" height="18" f
 const ICON_DUPLICATE = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><rect x="8" y="8" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
 const ICON_LOCK = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="5" y="11" width="14" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const ICON_UNLOCK = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="5" y="11" width="14" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 7.5-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const ICON_TEMPLATE = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="4" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 16.5h7M16.5 13v7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const ICON_EDIT = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_LABELS = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 7V5h11v2M9.5 5v13M7.5 18h4M14 12h6M17 12v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -290,8 +300,10 @@ export class ChartView {
         </label>
         <button data-db="alert" title="${t('chart.alertAtPrice')}" hidden>${ICON_BELL}</button>
         <button data-db="labels" class="db-labels" hidden>${ICON_LABELS}</button>
+        <button data-db="eur" class="db-eur" hidden>€</button>
         <button data-db="edit" title="${t('draw.edit')}" aria-label="${t('draw.edit')}" hidden>${ICON_EDIT}</button>
         <button data-db="fib" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
+        <button data-db="tpl" title="${t('tpl.button')}" aria-label="${t('tpl.button')}" hidden>${ICON_TEMPLATE}</button>
         <button data-db="duplicate" title="${t('draw.duplicate')}" aria-label="${t('draw.duplicate')}">${ICON_DUPLICATE}</button>
         <button data-db="lock" title="${t('draw.lock')}" aria-label="${t('draw.lock')}" aria-pressed="false">${ICON_UNLOCK}</button>
         <button data-db="delete" title="${t('chart.deleteDel')}">${ICON_TRASH}</button>
@@ -341,6 +353,10 @@ export class ChartView {
       rightPriceScale: { borderColor: THEMES[currentTheme].border, scaleMargins: { top: 0.1, bottom: 0.12 } },
       timeScale: { borderColor: THEMES[currentTheme].border, rightOffset: 10, barSpacing: 8, timeVisible: true, secondsVisible: false },
     });
+    // Watermarks: the symbol's name in the middle, the global text at the top (watermark.js).
+    const pane0 = this.chart.panes()[0];
+    this.wmCenter = LWC.createTextWatermark(pane0, { visible: false, horzAlign: 'center', vertAlign: 'center', lines: [] });
+    this.wmTop = LWC.createTextWatermark(pane0, { visible: false, horzAlign: 'center', vertAlign: 'top', lines: [] });
     this.main = null;
     this.bars = [];
     this.ha = [];
@@ -549,7 +565,7 @@ export class ChartView {
     });
     this.q('.qt-qty').addEventListener('change', (e) => this.hooks.onQuickQty?.(this, Number(e.target.value)));
 
-    this.resizeObserver = new ResizeObserver(() => this.positionPaneLegends());
+    this.resizeObserver = new ResizeObserver(() => { this.positionPaneLegends(); this.updateWatermark(); });
     this.resizeObserver.observe(this.chartEl);
     this.chartEl.addEventListener('mouseup', () => requestAnimationFrame(() => this.positionPaneLegends()));
 
@@ -597,11 +613,17 @@ export class ChartView {
         const d = this.drawings.selected;
         if (d) this.drawings.updateSelected({ labels: d.labels === false ? undefined : false });
       }
+      if (act === 'eur') { // one switch for every chart
+        const on = !this.drawings.eurOn;
+        store.set('eur', on);
+        for (const v of VIEWS) { v.drawings.setEur(on); v.refreshEurButton(); }
+      }
       if (act === 'alert') {
         const d = this.drawings.selected;
         if (d) this.hooks.onCreateAlert?.(this, d.p1.price);
       }
       if (act === 'fib') this.toggleFibPanel(e.target.closest('[data-db="fib"]'));
+      if (act === 'tpl') this.toggleTemplateMenu(e.target.closest('[data-db="tpl"]'));
       if (act === 'edit') this.togglePointEditor(e.target.closest('[data-db="edit"]'));
     });
     bar.querySelector('.db-text').addEventListener('input', (e) => this.drawings.updateSelected({ text: e.target.value }));
@@ -621,9 +643,26 @@ export class ChartView {
     if (!d || d.type !== 'fib') return;
     if (fibPanelId() === d.id) { closeFibPanel(); return; }
     closeSettings();
+    closeTemplateMenu();
     openFibPanel(anchor, d, {
       onChange: (fib) => this.drawings.updateSelected({ fib }),
       onReset: () => this.drawings.updateSelected({ fib: undefined, labels: undefined }),
+    });
+  }
+
+  /** The templates button: the tool's default and custom looks (template-menu.js). */
+  toggleTemplateMenu(anchor) {
+    const d = this.drawings.selected;
+    if (!d || !hasTemplates(d.type)) return;
+    if (templateMenuId() === d.id) { closeTemplateMenu(); return; }
+    closeFibPanel();
+    closePointEditor();
+    closeSettings();
+    openTemplateMenu(anchor, d, {
+      store: templates,
+      title: TOOLS[d.type]?.label || '',
+      toolColor: TOOLS[d.type]?.color,
+      apply: (patch) => this.drawings.updateSelected(patch),
     });
   }
 
@@ -632,6 +671,7 @@ export class ChartView {
     if (!d || !editablePoints(d).length) return;
     closeFibPanel();
     closeSettings();
+    closeTemplateMenu();
     openPointEditor(anchor, d, {
       title: TOOLS[d.type]?.label || '',
       daily: this.tf.daily,
@@ -652,6 +692,7 @@ export class ChartView {
     const bar = this.q('.draw-bar');
     bar.hidden = !d;
     if (!d || fibPanelId() !== d.id) closeFibPanel(); // the panel belongs to the Fib that was selected
+    if (!d || templateMenuId() !== d.id) closeTemplateMenu(); else refreshTemplateMenu(d);
     if (!d || pointEditorId() !== d.id) closePointEditor();
     else refreshPointEditor(d); // dragged or edited: show the new values
     if (!d) return;
@@ -685,16 +726,30 @@ export class ChartView {
     labels.hidden = !['long', 'short', 'avwap'].includes(d.type); // a Fib's labels are in its settings
     bar.querySelector('[data-db="fib"]').hidden = d.type !== 'fib';
     bar.querySelector('[data-db="edit"]').hidden = !editablePoints(d).length;
+    bar.querySelector('[data-db="tpl"]').hidden = !hasTemplates(d.type);
     const lock = bar.querySelector('[data-db="lock"]');
     lock.classList.toggle('on', !!d.locked);
     lock.innerHTML = d.locked ? ICON_LOCK : ICON_UNLOCK;
     lock.title = t(d.locked ? 'draw.unlock' : 'draw.lock');
     lock.setAttribute('aria-label', lock.title);
     lock.setAttribute('aria-pressed', String(!!d.locked));
+    this.refreshEurButton();
     const shown = d.labels !== false;
     labels.classList.toggle('on', shown);
     labels.title = t(shown ? 'chart.labelsHide' : 'chart.labelsShow');
     labels.setAttribute('aria-pressed', String(shown));
+  }
+
+  /** The € button in the drawing toolbar: only for symbols whose prices are money; shows whether EUR values are on. */
+  refreshEurButton() {
+    const btn = this.q('.draw-bar [data-db="eur"]');
+    if (!btn) return;
+    btn.hidden = !this.drawings.currency;
+    const on = this.drawings.eurOn;
+    btn.classList.toggle('on', on);
+    btn.title = t(on ? 'chart.eurHide' : 'chart.eurShow');
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', String(on));
   }
 
   // --- main series -------------------------------------------------------------
@@ -776,6 +831,7 @@ export class ChartView {
     const t = THEMES[currentTheme];
     this.chart.applyOptions({ ...chartOptions(currentTheme), rightPriceScale: { borderColor: t.border }, timeScale: { borderColor: t.border } });
     this.drawings.setTheme({ bg: t.bg, text: t.strong });
+    this.updateWatermark();
   }
 
   /** New theme colors: chart chrome always; series only when candle/line colors changed. */
@@ -1499,6 +1555,7 @@ export class ChartView {
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
       this.meta = { tzOffset: 0, ...res.meta };
+      this.drawings.setCurrency(this.meta);
       let bars = res.bars;
       let windowMore = null;
       if (this.replay && f.loadWindow && bars[0].time - (this.meta.tzOffset || 0) > this.replay.clock) {
@@ -2262,7 +2319,20 @@ export class ChartView {
     button.querySelector('span').textContent = String(count);
   }
 
+  /** Redraws the two watermarks for this chart's symbol, width and theme. */
+  updateWatermark() {
+    if (this.destroyed || !this.wmCenter) return;
+    const ticker = this.ticker;
+    const name = (this.feed && this.meta.name) || nameFor(this.state.symbol);
+    const strong = THEMES[currentTheme].strong;
+    const o = watermarkOptions(getWatermark(), { ticker, name }, this.chartEl.clientWidth, (a) => alpha(strong, a), this.chartEl.clientHeight);
+    this.wmCenter.applyOptions(o.center);
+    this.wmTop.applyOptions(o.top);
+    this.wmShown = o; // what is drawn now (for the browser tests)
+  }
+
   updateTitle() {
+    this.updateWatermark();
     const m = this.meta;
     const ticker = this.ticker;
     const named = m.name && m.name !== ticker && this.feed;

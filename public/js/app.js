@@ -8,7 +8,9 @@ import { TimeframeBar, IntervalBox } from './timeframe-ui.js';
 import { INDICATORS, CATEGORIES, categoryLabel } from './indicators.js';
 import {
   ChartView, normalizeChartState, cloneChartState, closeSettings, settingsOpen, CHART_TYPES,
+  refreshWatermarks,
 } from './chart-view.js';
+import { getWatermark, setWatermark, MAX_TEXT as WM_MAX } from './watermark.js';
 import {
   PRESETS, FIELDS, palette, presetId, isCustomized, currentMode, applyAppearance, onAppearanceChange,
   setPreset, setColor, resetColors,
@@ -18,6 +20,9 @@ import { FavoriteToolsState, FavoriteToolsBar } from './favorite-tools.js';
 import { SymbolSearch } from './search.js';
 import { QuoteList } from './quote-list.js';
 import { cleanList, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry } from './watchlist.js';
+import { initSideResize } from './side-resize.js';
+import { loadFlags, setFlag } from './flags.js';
+import { activeList, addList, loadLists, removeList, renameList, selectList, setCollapsed, setItems, MAX_NAME } from './watchlists.js';
 import { MarketBrowser } from './market-browser.js';
 import { MARKET_GROUPS } from './markets.js';
 import { AlertManager, CONDITIONS, alertText, chime } from './alerts.js';
@@ -37,7 +42,7 @@ import { NewsPanel } from './news.js';
 import { TradingPanel } from './trading.js';
 import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
 import { OptionsPanel } from './options.js';
-import { $, esc, store, formatNumber, smartDecimals, fixed } from './util.js';
+import { $, esc, store, formatNumber, smartDecimals, fixed, uid } from './util.js';
 import { t, lang, locale, applyI18n, LANGUAGES, savedLang, setLang } from './i18n.js';
 import {
   LAYOUTS, layoutOf, equalSizes, validSizes, sizesEntry, paneRects, dividers, moveDivider, resetSplit,
@@ -592,6 +597,8 @@ window.addEventListener('wickline:alpaca', () => {
 function openSettings() {
   openHistorySettings(); // downloaded history: only with the app's own server
   $('#set-lang').value = savedLang() ?? '';
+  $('#set-wm-name').checked = getWatermark().name;
+  $('#set-wm-text').value = getWatermark().text;
   $('#set-td-key').value = settings.tdKey;
   $('#set-td-rate').value = settings.tdRate;
   $('#set-api').value = settings.apiBase;
@@ -704,6 +711,10 @@ $('#set-test').addEventListener('click', async () => {
     status.className = 'form-note set-status bad';
   }
 });
+// The watermark applies at once (no Save needed): every chart shows it as you type.
+$('#set-wm-text').maxLength = WM_MAX;
+$('#set-wm-name').addEventListener('change', (e) => { setWatermark({ name: e.target.checked }); refreshWatermarks(); });
+$('#set-wm-text').addEventListener('input', (e) => { setWatermark({ text: e.target.value }); refreshWatermarks(); });
 $('#settings-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!(await saveProxySettings())) return;
@@ -1152,11 +1163,26 @@ scriptStore.onChange(() => { if (!indModal.hidden) renderIndicatorList(); });
 // Side panel: watchlist, markets, alerts
 // ---------------------------------------------------------------------------
 
-// Symbols and section headings in order (public/js/watchlist.js); collapsed sections by name.
-let watchSymbols = cleanList(store.get('watchlist', DEFAULT_WATCHLIST)) || [...DEFAULT_WATCHLIST];
-const collapsedSections = new Set(store.get('watchlistCollapsed', []));
-const saveCollapsed = () => store.set('watchlistCollapsed', [...collapsedSections]);
+// Any number of watchlists (public/js/watchlists.js). The shown one holds symbols and section headings
+// in order (public/js/watchlist.js) and, by name, its closed sections. "watchlist" and
+// "watchlistCollapsed" still mirror the shown list, as older versions saved them.
+let wlState = loadLists(store.get('watchlists', null), store.get('watchlist', null), store.get('watchlistCollapsed', []),
+  { defaultName: t('wl.defaultName'), defaultItems: DEFAULT_WATCHLIST });
+let watchSymbols = activeList(wlState).items;
+const collapsedSections = new Set(activeList(wlState).collapsed);
+function saveLists() {
+  store.set('watchlists', wlState);
+  store.set('watchlist', watchSymbols);
+  store.set('watchlistCollapsed', [...collapsedSections]);
+}
+const saveCollapsed = () => { wlState = setCollapsed(wlState, [...collapsedSections]); saveLists(); };
+let flags = loadFlags(store.get('flags', null)); // symbol -> flag color id, for every watchlist
 const watchlistList = new QuoteList($('#wl-rows'), {
+  flagOf: (full) => flags[full] ?? null,
+  onFlag: (full, id) => {
+    flags = setFlag(flags, full, id);
+    store.set('flags', flags);
+  },
   onSelect: (full) => activeView?.setSymbol(full),
   onRemove: (full) => setWatchlist(watchSymbols.filter((s) => s !== full)),
   onMove: (from, to) => setWatchlist(moveEntry(watchSymbols, from, to)),
@@ -1182,13 +1208,82 @@ const watchlistList = new QuoteList($('#wl-rows'), {
 
 function setWatchlist(list) {
   watchSymbols = cleanList(list) || [];
-  store.set('watchlist', watchSymbols);
+  wlState = setItems(wlState, watchSymbols);
+  saveLists();
   watchlistList.setItems(watchSymbols.map((e) => (isSection(e)
     ? { section: sectionName(e), collapsed: collapsedSections.has(sectionName(e)) }
     : { full: e })));
   watchlistList.setActive(activeView?.state.symbol);
   marketsList.refreshStars();
 }
+
+// The picker above the list: choose, add, rename (a text box in place of the menu) and delete a watchlist.
+const wlSelect = $('#wl-lists');
+function renderWatchlistPicker() {
+  wlSelect.innerHTML = wlState.lists.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+  wlSelect.value = wlState.active;
+  $('#wl-list-del').disabled = wlState.lists.length < 2;
+}
+
+/** The shown list changed (chosen, added, deleted): load its symbols and closed sections. */
+function showActiveWatchlist() {
+  const l = activeList(wlState);
+  collapsedSections.clear();
+  l.collapsed.forEach((n) => collapsedSections.add(n));
+  renderWatchlistPicker();
+  setWatchlist(l.items);
+}
+
+function editWatchlistName() {
+  const cur = activeList(wlState);
+  const input = document.createElement('input');
+  input.className = 'wl-list-input';
+  input.value = cur.name;
+  input.maxLength = MAX_NAME;
+  input.setAttribute('aria-label', t('wl.listName'));
+  wlSelect.hidden = true;
+  wlSelect.after(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save && input.value.trim() && input.value.trim() !== cur.name) {
+      wlState = renameList(wlState, cur.id, input.value).state;
+      saveLists();
+    }
+    input.remove();
+    wlSelect.hidden = false;
+    renderWatchlistPicker();
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // typing a name mustn't trigger the chart's shortcuts
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+wlSelect.addEventListener('change', () => {
+  wlState = selectList(wlState, wlSelect.value);
+  showActiveWatchlist();
+});
+$('#wl-list-add').addEventListener('click', () => {
+  const r = addList(wlState, t('wl.newListName'));
+  if (!r) return toast(t('wl.tooMany'));
+  wlState = r.state;
+  showActiveWatchlist();
+  editWatchlistName(); // type its name right away
+});
+$('#wl-list-ren').addEventListener('click', editWatchlistName);
+$('#wl-list-del').addEventListener('click', () => {
+  const cur = activeList(wlState);
+  if (wlState.lists.length < 2) return;
+  if (symbolsOf(cur.items).length && !confirm(t('wl.confirmDelete', { name: cur.name, count: symbolsOf(cur.items).length }))) return;
+  wlState = removeList(wlState, cur.id);
+  showActiveWatchlist();
+});
 
 // Markets: complete markets (every US stock and ETF, every crypto pair), curated lists, screeners.
 const marketsList = new MarketBrowser($('#mk-rows'), $('#mk-count'), {
@@ -1492,7 +1587,9 @@ window.addEventListener('hashchange', () => {
 
 const ws = loadWorkspace();
 renderToolbar();
+renderWatchlistPicker();
 setWatchlist(watchSymbols);
+initSideResize();
 renderAlerts();
 applyLayout(ws.layout);
 dataMode().then((mode) => {

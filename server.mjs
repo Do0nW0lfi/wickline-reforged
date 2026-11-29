@@ -25,6 +25,7 @@ import { envProxy, onServerProxyChange, setServerProxy } from './lib/proxy.mjs';
 import { parseTf, yahooPlan, basePlan, aggregateSessions, sessionStart } from './public/js/timeframes.js';
 import { offsetAt } from './lib/tz.mjs';
 import { History } from './lib/history.mjs';
+import { SETTINGS_LIMIT, cleanSettings, readSettings, resolveSettingsPath, writeSettings } from './lib/settings-file.mjs';
 import { monthOf } from './lib/history-store.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
 import os from 'node:os';
@@ -308,6 +309,7 @@ async function freshenTail(symbol, cfg, json, out, prepost) {
 // ---------------------------------------------------------------------------
 
 let history = null;
+let settingsFile = null; // where the page's settings are kept (lib/settings-file.mjs); null: only in the browser
 const yahooInfo = new Map(); // symbol -> { tz, off, sessionOpen, type, currency } from its last chart
 const recorded = new Map(); // series -> when a live answer was last kept
 
@@ -469,6 +471,31 @@ function readJson(req, limit = 16384) {
 function sendPrivate(res, status, body) {
   res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
+}
+
+/**
+ * The page's settings in a file (public/js/settings-sync.js): GET gives the file's contents, POST
+ * replaces them with a snapshot. Only Wickline's own page may use it (same check as the history).
+ */
+async function handleSettings(req, res) {
+  if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+  if (!settingsFile) return sendPrivate(res, 200, { enabled: false });
+  try {
+    if (req.method === 'POST') {
+      const body = await readJson(req, SETTINGS_LIMIT);
+      const data = cleanSettings(body.data);
+      if (!data) return sendPrivate(res, 400, { error: 'data must be an object' });
+      await writeSettings(settingsFile, data);
+      return sendPrivate(res, 200, { ok: true });
+    }
+    try {
+      return sendPrivate(res, 200, { enabled: true, file: settingsFile, data: await readSettings(settingsFile) });
+    } catch (e) { // exists but unreadable: the page must not overwrite it
+      return sendPrivate(res, 200, { enabled: true, file: settingsFile, error: e.message });
+    }
+  } catch (e) {
+    return sendPrivate(res, e.status || 500, { error: e.status ? e.message : 'Could not save the settings' });
+  }
 }
 
 async function handleHistory(url, req, res) {
@@ -1365,6 +1392,7 @@ async function routeRequest(req, res) {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
   const historyPost = req.method === 'POST' && url.pathname.startsWith('/api/history/');
+  if (url.pathname === '/api/settings' && (req.method === 'GET' || req.method === 'POST')) return handleSettings(req, res);
   if (req.method !== 'GET' && !historyPost) { res.writeHead(405); return res.end(); }
   if (url.pathname.startsWith('/api/')) return handleApi(url, req, res);
 
@@ -1378,8 +1406,10 @@ async function routeRequest(req, res) {
 /**
  * Starts the server (also used by the desktop app). Resolves with the port it listens on.
  * dataDir: where downloaded history is kept (none: no downloaded history).
+ * settingsFile: a file the page's settings, watchlist, drawings and scripts are kept in (none: only in the browser).
  */
-export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
+export function startServer({ port = PORT, host = HOST, dataDir = null, settingsFile: file = null } = {}) {
+  settingsFile = file;
   if (dataDir && !history) history = new History({ dir: dataDir, sources: { yahoo: { first: async () => null, month: null } } });
   return new Promise((resolve, reject) => {
     const server = http.createServer(handleRequest);
@@ -1396,6 +1426,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     await setServerProxy(proxy.url);
     console.log(`Connecting through the proxy ${proxy.url.replace(/\/\/[^@/]*@/, '//')}`);
   }
-  const { port } = await startServer({ dataDir: process.env.WICKLINE_DATA_DIR || path.join(os.homedir(), '.wickline') });
+  const file = resolveSettingsPath(process.argv.slice(2), process.env);
+  const { port } = await startServer({ dataDir: process.env.WICKLINE_DATA_DIR || path.join(os.homedir(), '.wickline'), settingsFile: file });
   console.log(`Wickline running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);
+  if (file) console.log(`Settings are kept in ${file}`);
 }

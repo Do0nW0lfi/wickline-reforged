@@ -8,6 +8,7 @@ import { STROKE_TOOLS, strokeOf } from './stroke.js';
 import { activeLevels, fibOf, labelText, levelPrice } from './fib.js';
 import { LABEL_TOOLS, labelPosDefault } from './point-editor.js';
 import { templates } from './templates.js';
+import { computeProfile, vpOf } from './volume-profile.js';
 import { ensureRate, eurEnabled, eurTag, isMoney, onRates, unitOf } from './fx.js';
 
 export const TOOLS = {
@@ -27,6 +28,7 @@ export const TOOLS = {
   long: { label: t('draw.tool.long'), points: 2, color: '#34B886' },
   short: { label: t('draw.tool.short'), points: 2, color: '#EC5246' },
   avwap: { label: t('draw.tool.avwap'), points: 1, color: '#E040FB' },
+  vprofile: { label: t('draw.tool.vprofile'), points: 2, color: '#4FA3F7' },
   arrowUp: { label: t('draw.tool.arrowUp'), points: 1, color: '#34B886', symbol: true },
   arrowDown: { label: t('draw.tool.arrowDown'), points: 1, color: '#EC5246', symbol: true },
 };
@@ -417,14 +419,18 @@ export class DrawingLayer {
    * (or no height): only its labels showing, and nothing to grab. Give it a ready-made size instead:
    * about a sixth of the visible bars wide, the target a little above (long) or below (short) the entry.
    */
-  _sizePosition(item) {
-    if (!this.chart || !this.series) return;
+  _widenRange(item) {
     const l1 = this.logicalFromTime(item.p1.time), l2 = this.logicalFromTime(item.p2.time);
     if (Math.abs(l2 - l1) < 1) {
       const range = this.chart.timeScale().getVisibleLogicalRange?.();
       const span = range ? range.to - range.from : 60;
       item.p2.time = this.timeFromLogical(Math.round(l1) + Math.max(5, Math.round(span / 6)));
     }
+  }
+
+  _sizePosition(item) {
+    if (!this.chart || !this.series) return;
+    this._widenRange(item);
     const y1 = this._y(item.p1.price), y2 = this._y(item.p2.price);
     if (y1 != null && (y2 == null || Math.abs(y2 - y1) < 6)) {
       const h = this.chart.panes?.()[0]?.getHeight?.() || 400;
@@ -455,6 +461,39 @@ export class DrawingLayer {
     if (l >= n - 1) return Math.round(b[n - 1].time + (l - (n - 1)) * this.tfSec);
     const i = Math.floor(l), f = l - i;
     return Math.round(b[i].time + f * (b[i + 1].time - b[i].time));
+  }
+
+  /** A volume profile's rows for its range (kept while the bars and the settings stay the same). */
+  _profile(d) {
+    const bars = this.bars, n = bars.length;
+    if (!n) return null;
+    const cfg = vpOf(d);
+    const a = Math.round(this.logicalFromTime(Math.min(d.p1.time, d.p2.time)));
+    const b = Math.round(this.logicalFromTime(Math.max(d.p1.time, d.p2.time)));
+    const last = bars[n - 1];
+    const key = [a, b, n, bars[0].time, last.time, last.close, last.high, last.low, last.volume, cfg.rows, cfg.va].join('|');
+    if (d._vpKey !== key || d._vpBars !== bars) {
+      const hidden = (name, value) => Object.defineProperty(d, name, { value, writable: true, configurable: true, enumerable: false });
+      hidden('_vpCache', computeProfile(bars, a, b, cfg));
+      hidden('_vpKey', key);
+      hidden('_vpBars', bars);
+    }
+    return d._vpCache;
+  }
+
+  /** The bars of a profile: for each row its top y, height and length in pixels (for drawing and for picking). */
+  _profileRows(d, prof, left, right) {
+    const cfg = vpOf(d);
+    const full = Math.max(1, ((right - left) * cfg.width) / 100);
+    const out = [];
+    prof.rows.forEach((r, k) => {
+      const ya = this._y(r.hi), yb = this._y(r.lo);
+      if (ya == null || yb == null) return;
+      const gap = Math.abs(yb - ya) > 4 ? 1 : 0;
+      const len = (v) => (prof.max ? (v / prof.max) * full : 0);
+      out.push({ k, row: r, top: Math.min(ya, yb), h: Math.max(1, Math.abs(yb - ya) - gap), total: len(r.total), up: len(r.up) });
+    });
+    return { cfg, full, rows: out };
   }
 
   /** An anchored VWAP's bar index and values (kept while the bars and the anchor stay the same). */
@@ -553,6 +592,7 @@ export class DrawingLayer {
       // Stop starts at the same distance on the other side (1:1 risk/reward); drag it to adjust.
       item.p3 = { time: item.p1.time, price: item.p1.price - (item.p2.price - item.p1.price) };
     }
+    if (item.type === 'vprofile' && this.chart) this._widenRange(item); // both clicks on one bar: a range of a few bars
     this.items.push(item);
     this.pending = null;
     this._changed(true);
@@ -592,6 +632,12 @@ export class DrawingLayer {
         break;
       }
       case 'vline': pts.push(['p1', x1, 40]); break;
+      case 'vprofile': { // both handles on the middle of the profile's price range
+        const prof = this._profile(d);
+        const ym = (prof && this._y((prof.high + prof.low) / 2)) ?? y1;
+        pts.push(['p1', x1, ym], ['p2', this._x(d.p2.time), ym]);
+        break;
+      }
       case 'long': case 'short':
         pts.push(['p1', x1, y1], ['p2', this._x(d.p2.time), this._y(d.p2.price)]);
         if (d.p3) pts.push(['p3', x1, this._y(d.p3.price)]); // not while it's being placed
@@ -685,6 +731,21 @@ export class DrawingLayer {
         return vy == null ? null : Math.abs(y - vy);
       }
       case 'vline': return x1 == null ? null : Math.abs(x - x1);
+      case 'vprofile': { // the bars and the POC line, not the empty space around them
+        const prof = this._profile(d);
+        if (!prof || x1 == null || x2 == null) return null;
+        const left = Math.min(x1, x2), right = Math.max(x1, x2);
+        if (x < left - HIT_PX || x > right + HIT_PX) return null;
+        const g = this._profileRows(d, prof, left, right);
+        if (g.cfg.poc) {
+          const py = this._y(prof.pocPrice);
+          if (py != null && Math.abs(y - py) <= HIT_PX) return Math.abs(y - py);
+        }
+        const hit = g.rows.find((r) => y >= r.top - 1 && y <= r.top + r.h + 1);
+        if (!hit) return null;
+        const [a, b] = g.cfg.side === 'left' ? [left, left + hit.total] : [right - hit.total, right];
+        return x >= a - 3 && x <= b + 3 ? 0 : null;
+      }
       case 'text': return x1 != null && x >= x1 - 4 && x <= x1 + (d._w || 40) + 4 && y >= y1 - 16 && y <= y1 + 4 ? 0 : null;
       case 'arrowUp': case 'arrowDown': {
         if (x1 == null) return null;
@@ -828,6 +889,63 @@ export class DrawingLayer {
     d._w = ctx.measureText(d.text).width;
   }
 
+  /** The volume profile: bars from one edge of its range, the POC line, the value area's edges. */
+  _drawProfile(ctx, d, x1, x2, size, active) {
+    const prof = this._profile(d);
+    if (!prof || x1 == null || x2 == null) return;
+    const left = Math.min(x1, x2), right = Math.max(x1, x2);
+    const yHigh = this._y(prof.high), yLow = this._y(prof.low);
+    if (yHigh == null || yLow == null) return;
+    const g = this._profileRows(d, prof, left, right);
+    const { cfg } = g;
+    const leftSide = cfg.side === 'left';
+    ctx.save();
+    for (const r of g.rows) {
+      const inVa = r.k >= prof.vaLow && r.k <= prof.vaHigh;
+      const alpha = inVa ? 0.6 : 0.3;
+      if (cfg.mode === 'total') {
+        ctx.fillStyle = rgba(cfg.up, alpha);
+        ctx.fillRect(leftSide ? left : right - r.total, r.top, r.total, r.h);
+      } else {
+        const down = r.total - r.up; // the up volume sits at the edge, the down volume after it
+        ctx.fillStyle = rgba(cfg.up, alpha);
+        ctx.fillRect(leftSide ? left : right - r.up, r.top, r.up, r.h);
+        ctx.fillStyle = rgba(cfg.down, alpha);
+        ctx.fillRect(leftSide ? left + r.up : right - r.total, r.top, down, r.h);
+      }
+    }
+    if (active) { // the range, while it is selected
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = rgba(cfg.up, 0.7);
+      ctx.strokeRect(left, Math.min(yHigh, yLow), right - left, Math.abs(yLow - yHigh));
+    }
+    const hline = (price, color, width, dash) => {
+      const y = this._y(price);
+      if (y == null) return null;
+      ctx.setLineDash(dash);
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+      return y;
+    };
+    const marks = [];
+    if (cfg.vaLines) {
+      marks.push(['VAH', prof.vah, hline(prof.vah, rgba(cfg.up, 0.9), 1, [4, 3]), cfg.up]);
+      marks.push(['VAL', prof.val, hline(prof.val, rgba(cfg.up, 0.9), 1, [4, 3]), cfg.up]);
+    }
+    if (cfg.poc) marks.push(['POC', prof.pocPrice, hline(prof.pocPrice, cfg.pocColor, 1.5, []), cfg.pocColor]);
+    ctx.setLineDash([]);
+    if (d.labels !== false) { // price tags at the end of the range's far side
+      for (const [name, price, y, bg] of marks) {
+        if (y == null) continue;
+        const eur = this._eur(price);
+        this._label(ctx, `${name} ${this.formatPrice(price)}${eur ? `\n${eur}` : ''}`, leftSide ? right + 6 : left - 6, y, bg, leftSide ? 'left' : 'right');
+      }
+    }
+    ctx.restore();
+  }
+
   _drawItem(ctx, d, size, active) {
     const x1 = this._x(d.p1.time), y1 = this._y(d.p1.price);
     const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
@@ -870,6 +988,7 @@ export class DrawingLayer {
         break;
       }
       case 'vline': if (x1 != null) line(x1, 0, x1, size.height); break;
+      case 'vprofile': this._drawProfile(ctx, d, x1, x2, size, active); break;
       case 'text': {
         if (x1 == null) break;
         ctx.font = '600 14px -apple-system, "Segoe UI", Roboto, sans-serif';

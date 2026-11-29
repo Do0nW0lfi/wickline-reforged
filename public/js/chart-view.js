@@ -9,6 +9,7 @@ import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLab
 import { DrawingLayer, DRAW_COLORS, SYMBOL_SIZE, TOOLS, isSymbol } from './drawings.js';
 import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './entry-visibility.js';
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
+import { closeVpPanel, openVpPanel, refreshVpPanel, vpPanelId } from './vp-panel.js';
 import { templates } from './templates.js';
 import { getWatermark, watermarkOptions } from './watermark.js';
 import { nameFor } from './names.js';
@@ -303,6 +304,7 @@ export class ChartView {
         <button data-db="eur" class="db-eur" hidden>€</button>
         <button data-db="edit" title="${t('draw.edit')}" aria-label="${t('draw.edit')}" hidden>${ICON_EDIT}</button>
         <button data-db="fib" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
+        <button data-db="vp" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
         <button data-db="tpl" title="${t('tpl.button')}" aria-label="${t('tpl.button')}" hidden>${ICON_TEMPLATE}</button>
         <button data-db="duplicate" title="${t('draw.duplicate')}" aria-label="${t('draw.duplicate')}">${ICON_DUPLICATE}</button>
         <button data-db="lock" title="${t('draw.lock')}" aria-label="${t('draw.lock')}" aria-pressed="false">${ICON_UNLOCK}</button>
@@ -623,6 +625,7 @@ export class ChartView {
         if (d) this.hooks.onCreateAlert?.(this, d.p1.price);
       }
       if (act === 'fib') this.toggleFibPanel(e.target.closest('[data-db="fib"]'));
+      if (act === 'vp') this.toggleVpPanel(e.target.closest('[data-db="vp"]'));
       if (act === 'tpl') this.toggleTemplateMenu(e.target.closest('[data-db="tpl"]'));
       if (act === 'edit') this.togglePointEditor(e.target.closest('[data-db="edit"]'));
     });
@@ -650,12 +653,27 @@ export class ChartView {
     });
   }
 
+  /** The gear on a selected volume profile: rows, value area, colors (vp-panel.js). Kept in `d.vp`. */
+  toggleVpPanel(anchor) {
+    const d = this.drawings.selected;
+    if (!d || d.type !== 'vprofile') return;
+    if (vpPanelId() === d.id) { closeVpPanel(); return; }
+    closeSettings();
+    closeTemplateMenu();
+    closeFibPanel();
+    openVpPanel(anchor, d, {
+      onChange: (vp) => this.drawings.updateSelected({ vp }),
+      onReset: () => this.drawings.updateSelected({ vp: undefined, labels: undefined }),
+    });
+  }
+
   /** The templates button: the tool's default and custom looks (template-menu.js). */
   toggleTemplateMenu(anchor) {
     const d = this.drawings.selected;
     if (!d || !hasTemplates(d.type)) return;
     if (templateMenuId() === d.id) { closeTemplateMenu(); return; }
     closeFibPanel();
+    closeVpPanel();
     closePointEditor();
     closeSettings();
     openTemplateMenu(anchor, d, {
@@ -670,6 +688,7 @@ export class ChartView {
   openPointEditorFor(d, anchor) {
     if (!d || !editablePoints(d).length) return;
     closeFibPanel();
+    closeVpPanel();
     closeSettings();
     closeTemplateMenu();
     openPointEditor(anchor, d, {
@@ -692,6 +711,7 @@ export class ChartView {
     const bar = this.q('.draw-bar');
     bar.hidden = !d;
     if (!d || fibPanelId() !== d.id) closeFibPanel(); // the panel belongs to the Fib that was selected
+    if (!d || vpPanelId() !== d.id) closeVpPanel(); else refreshVpPanel(d);
     if (!d || templateMenuId() !== d.id) closeTemplateMenu(); else refreshTemplateMenu(d);
     if (!d || pointEditorId() !== d.id) closePointEditor();
     else refreshPointEditor(d); // dragged or edited: show the new values
@@ -721,10 +741,11 @@ export class ChartView {
       if (document.activeElement !== input) input.value = width;
     }
     bar.querySelector('[data-db="alert"]').hidden = !(d.type === 'hline' || d.type === 'hray');
-    bar.querySelector('.db-colors').hidden = ['fib', 'long', 'short', 'measure'].includes(d.type);
+    bar.querySelector('.db-colors').hidden = ['fib', 'long', 'short', 'measure', 'vprofile'].includes(d.type);
     const labels = bar.querySelector('[data-db="labels"]');
-    labels.hidden = !['long', 'short', 'avwap'].includes(d.type); // a Fib's labels are in its settings
+    labels.hidden = !['long', 'short', 'avwap', 'vprofile'].includes(d.type); // a Fib's labels are in its settings
     bar.querySelector('[data-db="fib"]').hidden = d.type !== 'fib';
+    bar.querySelector('[data-db="vp"]').hidden = d.type !== 'vprofile';
     bar.querySelector('[data-db="edit"]').hidden = !editablePoints(d).length;
     bar.querySelector('[data-db="tpl"]').hidden = !hasTemplates(d.type);
     const lock = bar.querySelector('[data-db="lock"]');

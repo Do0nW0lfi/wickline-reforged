@@ -9,16 +9,17 @@
 
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, strokeOf } from './stroke.js';
 import { fibOf } from './fib.js';
+import { vpOf } from './volume-profile.js';
 
 export const MAX_CUSTOM = 5;
 export const MAX_NAME = 24;
 const SIZE = { min: 8, max: 64, default: 14 }; // the symbol arrows' size (same as drawings.js)
 
 // The tools that can have templates (every drawing tool but the cursor; Measure has nothing to save).
-const KNOWN = new Set(['trend', 'ray', 'extended', 'arrow', 'hline', 'hray', 'vline', 'rect', 'channel', 'text', 'fib', 'measure', 'long', 'short', 'avwap', 'arrowUp', 'arrowDown']);
-const NO_COLOR = new Set(['fib', 'long', 'short', 'measure']); // their color isn't a setting
+const KNOWN = new Set(['trend', 'ray', 'extended', 'arrow', 'hline', 'hray', 'vline', 'rect', 'channel', 'text', 'fib', 'measure', 'long', 'short', 'avwap', 'vprofile', 'arrowUp', 'arrowDown']);
+const NO_COLOR = new Set(['fib', 'long', 'short', 'measure', 'vprofile']); // their color isn't a setting
 const SYMBOLS = new Set(['arrowUp', 'arrowDown']);
-const LABEL_SWITCH = new Set(['long', 'short', 'avwap']);
+const LABEL_SWITCH = new Set(['long', 'short', 'avwap', 'vprofile']);
 const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -31,6 +32,7 @@ export function styleFields(type) {
   if (SYMBOLS.has(type)) f.push('size');
   if (LABEL_SWITCH.has(type)) f.push('labels');
   if (type === 'fib') f.push('fib');
+  if (type === 'vprofile') f.push('vp');
   return f;
 }
 
@@ -47,6 +49,7 @@ export function pickStyle(d) {
     else if (field === 'size') out.size = clampSize(d.size);
     else if (field === 'labels') out.labels = d.labels !== false;
     else if (field === 'fib') out.fib = clone(fibOf(d));
+    else if (field === 'vp') out.vp = clone(vpOf(d));
     if (out[field] === undefined) delete out[field];
   }
   return out;
@@ -66,6 +69,7 @@ export function sanitizeStyle(type, raw) {
     else if (field === 'size' && Number.isFinite(v)) out.size = clampSize(v);
     else if (field === 'labels' && typeof v === 'boolean') out.labels = v;
     else if (field === 'fib' && v && typeof v === 'object') out.fib = clone(fibOf({ fib: v }));
+    else if (field === 'vp' && v && typeof v === 'object') out.vp = vpOf({ vp: v });
   }
   return Object.keys(out).length ? out : null;
 }
@@ -82,6 +86,7 @@ export function patchFor(type, style) {
     if (!(field in s)) continue;
     if (field === 'labels') patch.labels = s.labels ? undefined : false;
     else if (field === 'fib') { patch.fib = clone(s.fib); patch.labels = undefined; }
+    else if (field === 'vp') patch.vp = clone(s.vp);
     else patch[field] = s[field];
   }
   return patch;
@@ -97,6 +102,7 @@ export function resetPatch(type, color) {
     if (field === 'color') { if (isColor(color)) patch.color = color; }
     else if (field === 'size') patch.size = SIZE.default;
     else if (field === 'fib') { patch.fib = undefined; patch.labels = undefined; }
+    else if (field === 'vp') patch.vp = undefined;
     else patch[field] = undefined;
   }
   return patch;

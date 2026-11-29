@@ -143,6 +143,7 @@ A free, open-source charting platform.
 - **Drawing tools:**
   - **Lines:** trend line, ray, extended line, arrow.
   - **Levels:** horizontal line, horizontal ray, vertical line, anchored VWAP (the volume-weighted average price from the bar you click on).
+  - **Volume profile (fixed range):** click the start and the end of a stretch of bars (`Alt+P`); the traded volume of those bars is shown as horizontal bars from the edge of the range: up volume (candles that closed higher) and down volume in two colors, or the total. The red line is the **POC** (the price with the most volume), the dashed lines **VAH** and **VAL** are the edges of the **value area** (the prices around the POC that hold 70% of the volume), and the bars inside it are drawn stronger. Drag the two handles to change the range, or the bars to move it. The gear in its toolbar sets the number of rows, the value area percentage, which side the bars grow from, their width, the colors and which lines to show; labels with prices (and EUR) can be switched off like for a position. Charts without volume data (forex, indices) count each bar once, so the profile then shows where time was spent. Works with templates like every other tool.
   - **Shapes & text:** rectangle, parallel channel, text.
   - **Arrow symbols:** up and down arrows with an optional label (a count, a note…) and an adjustable size; the label and the arrow scale together.
   - **Analysis:** Fibonacci retracement, measure, long position, short position (click the entry, then the target; or click twice in one spot for a ready-made one).
@@ -302,6 +303,7 @@ A static site can also skip the key by pointing at someone's running server unde
 | `Alt+T` · `Alt+H` · `Alt+V` | Trend line · horizontal line · vertical line |
 | `Alt+R` · `Alt+C` · `Alt+X` | Rectangle · parallel channel · text |
 | `Alt+F` · `Alt+M` · `Alt+W` | Fib retracement · measure · anchored VWAP |
+| `Alt+P` | Fixed range volume profile |
 | `Alt+↑` · `Alt+↓` | Arrow up · arrow down (type its label right after placing it) |
 | `Shift` (while drawing) | Snap the line you are placing or dragging to 0° |
 | `Alt+Enter` | Maximize / restore the active chart |
@@ -557,7 +559,7 @@ On Windows (cmd): `set WICKLINE_SETTINGS_FILE=D:\Daten\wickline-settings.json` a
 
 ## Roadmap ideas
 
-- Volume profile and anchored VWAP
+- Visible range and session volume profiles
 - Order flow for crypto (footprint charts, order book depth)
 - Alerts on indicator values and script conditions
 - More drawing tools (Fibonacci extensions, pitchfork, brush)

@@ -17,6 +17,7 @@ test('each tool holds the settings it has', () => {
   assert.deepEqual(styleFields('long'), ['labels']);
   assert.deepEqual(styleFields('avwap'), ['color', 'style', 'width', 'labels']);
   assert.deepEqual(styleFields('fib'), ['fib']);
+  assert.deepEqual(styleFields('vprofile'), ['labels', 'vp']);
   assert.equal(hasTemplates('measure'), false);
   assert.equal(hasTemplates('nope'), false);
   assert.equal(hasTemplates('hline'), true);
@@ -87,6 +88,22 @@ test('up to five custom templates per tool', () => {
   assert.ok(addCustom(s, 'hline', { width: 2 }, 'other tool'), 'the limit is per tool');
   assert.equal(addCustom({}, 'trend', { junk: 1 }, 'x'), null, 'an empty style is not saved');
   assert.equal(customOf(s, 'trend').length, 5);
+});
+
+test('a volume profile keeps all its settings in a template', () => {
+  const d = { type: 'vprofile', vp: { rows: 40, side: 'right', up: '#00ff00' }, labels: false };
+  const st = pickStyle(d);
+  assert.equal(st.vp.rows, 40);
+  assert.equal(st.vp.side, 'right');
+  assert.equal(st.vp.va, 70, 'complete: the rest are the defaults');
+  assert.equal(st.labels, false);
+  const p = patchFor('vprofile', st);
+  assert.equal(p.vp.rows, 40);
+  assert.equal(p.labels, false);
+  assert.deepEqual(resetPatch('vprofile'), { vp: undefined, labels: undefined });
+  assert.equal(sanitizeStyle('vprofile', { vp: { rows: 9999 } }).vp.rows, 200);
+  const s = setDefault({}, 'vprofile', st);
+  assert.equal(newStyle(s, 'vprofile').vp.side, 'right');
 });
 
 test('rename, update, remove', () => {

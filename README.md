@@ -1,6 +1,19 @@
 # Wickline
 
-English · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md)
+A fork for keptaduaonas great wickline project.
+
+New features:
+- Prices in EUR for every drawing tool
+- Settings are stored in a file located at WICKLINE_SETTINGS_FILE variable
+- Templates for every drawing tool
+- Flexible watchlist, multiple watchlists, flaggin in watchlist
+- Time axis in market place's or local timezone
+- Volume profile drawing tool
+- Watermark for canvas
+
+__
+
+Features of upstream project:
 
 A free, open-source charting platform.
 - Live crypto, stocks, ETFs, indices, forex and futures, on any timeframe (2m, 45m, 3H…).

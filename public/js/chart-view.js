@@ -23,6 +23,7 @@ import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
+import { makeAxisFormatters, timeAxisMode } from './tz-display.js';
 import { startDownload, whenDownloaded, formatBytes } from './history.js';
 
 const DAY = 86400;
@@ -347,13 +348,17 @@ export class ChartView {
     host.append(this.el);
     this.chartEl = this.el.querySelector('.chart-host');
 
+    // "My local time" (Settings): the time axis and crosshair show your clock instead of the exchange's.
+    this.axisTz = null; // the exchange's zone while an intraday stock chart is shown (set when it loads)
+    this.axisDaily = false;
+    const axis = timeAxisMode() === 'local' ? makeAxisFormatters(() => ({ tz: this.axisTz, daily: this.axisDaily }), { locale, lang }) : null;
     this.chart = LWC.createChart(this.chartEl, {
       ...chartOptions(currentTheme),
       autoSize: true,
       // Month names and the crosshair's date in the UI language ('23 Nov '26'; 2026-11-23 in zh/ja).
-      localization: { locale, ...(lang === 'en' ? {} : { dateFormat: 'yyyy-MM-dd' }) },
+      localization: { locale, ...(lang === 'en' ? {} : { dateFormat: 'yyyy-MM-dd' }), ...(axis && { timeFormatter: axis.time }) },
       rightPriceScale: { borderColor: THEMES[currentTheme].border, scaleMargins: { top: 0.1, bottom: 0.12 } },
-      timeScale: { borderColor: THEMES[currentTheme].border, rightOffset: 10, barSpacing: 8, timeVisible: true, secondsVisible: false },
+      timeScale: { borderColor: THEMES[currentTheme].border, rightOffset: 10, barSpacing: 8, timeVisible: true, secondsVisible: false, ...(axis && { tickMarkFormatter: axis.tick }) },
     });
     // Watermarks: the symbol's name in the middle, the global text at the top (watermark.js).
     const pane0 = this.chart.panes()[0];
@@ -1576,6 +1581,8 @@ export class ChartView {
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
       this.meta = { tzOffset: 0, ...res.meta };
+      this.axisDaily = !!tf.daily;
+      this.axisTz = this.axisDaily ? null : res.meta?.tz || null;
       this.drawings.setCurrency(this.meta);
       let bars = res.bars;
       let windowMore = null;

@@ -25,6 +25,7 @@ import { envProxy, onServerProxyChange, setServerProxy } from './lib/proxy.mjs';
 import { parseTf, yahooPlan, basePlan, aggregateSessions, sessionStart } from './public/js/timeframes.js';
 import { offsetAt } from './lib/tz.mjs';
 import { History } from './lib/history.mjs';
+import { overnightBars, mergeOvernight } from './lib/overnight.mjs';
 import { SETTINGS_LIMIT, cleanSettings, readSettings, resolveSettingsPath, writeSettings } from './lib/settings-file.mjs';
 import { monthOf } from './lib/history-store.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
@@ -237,6 +238,7 @@ function normalizeChart(json, tfCfg) {
       precision: Number.isInteger(m.priceHint) ? m.priceHint : 2,
       price: m.regularMarketPrice,
       tzOffset: off,
+      tz, // the exchange's time zone name (for showing the time axis in local time)
       sessionOpen: sess?.open ?? null, // seconds after midnight, chart time
     },
     bars,
@@ -247,6 +249,12 @@ function normalizeChart(json, tfCfg) {
 }
 
 async function yahooChart(symbol, tf, live, prepost = false) {
+  const out = await yahooChartBase(symbol, tf, live, prepost);
+  const t = parseTf(tf);
+  return prepost && t && !t.daily ? addOvernight(out, symbol, t.sec) : out;
+}
+
+async function yahooChartBase(symbol, tf, live, prepost = false) {
   const t = parseTf(tf);
   const cfg = t && yahooPlan(t);
   if (!cfg) throw Object.assign(new Error(`Unsupported timeframe ${tf}`), { status: 400 });
@@ -353,6 +361,44 @@ async function yahooBackfill(symbol, prepost) {
   }
 }
 
+// Overnight candles (20:00-04:00 New York) of US stocks and ETFs, from Alpaca's overnight feed ("boats":
+// the free plan has it 15 minutes late). Needs the user's Alpaca key; without one (or if the key has no
+// overnight data) the charts build overnight candles from live trades while they're open instead.
+const overnightCache = new Map(); // "symbol|from|to" -> { at, bars }
+let overnightDenied = 0; // until when to leave the feed alone: the key was refused for it
+
+/** 1-minute overnight bars of an Alpaca symbol, UTC window [from, to). */
+async function overnightMinutes(sym, from, to) {
+  if (!history?.settings.alpaca || Date.now() < overnightDenied) return null;
+  const id = `${sym}|${Math.floor(from / 3600)}|${Math.floor(to / 60)}`;
+  const hit = overnightCache.get(id);
+  if (hit && Date.now() - hit.at < 60000) return hit.bars;
+  try {
+    const bars = await alpacaBars(sym, from, to, history.settings.alpaca, { feed: 'boats' });
+    if (overnightCache.size > 200) overnightCache.clear();
+    overnightCache.set(id, { at: Date.now(), bars });
+    return bars;
+  } catch (e) {
+    if (e.code === 'alpaca-auth') overnightDenied = Date.now() + 10 * 60000;
+    return null;
+  }
+}
+
+const isUsStock = (info) => info?.tz === 'America/New_York' && info.currency === 'USD' && /EQUITY|ETF/.test(info.type || '');
+
+/** A Yahoo chart answer (intraday, with extended hours) plus the overnight candles up to now. */
+async function addOvernight(out, symbol, sec) {
+  const h = out.history;
+  const sym = alpacaSymbol(symbol);
+  if (!sym || !h || !isUsStock(h) || !out.bars.length) return out;
+  const first = out.bars[0].time;
+  const from = Math.max(first - offsetAt(h.tz, first - h.off, h.off), Date.now() / 1000 - 45 * DAY);
+  const minutes = await overnightMinutes(sym, from, Math.floor(Date.now() / 1000));
+  if (!minutes) return out;
+  const bars = mergeOvernight(out.bars, overnightBars(minutes, sec), first);
+  return bars === out.bars ? out : { ...out, bars };
+}
+
 /** The Alpaca series for a Yahoo symbol, when there's a key and it's a US stock or ETF; else null. */
 function alpacaKeyFor(symbol, info) {
   const sym = history?.settings.alpaca && alpacaSymbol(symbol);
@@ -388,6 +434,12 @@ async function yahooOlder({ symbol, tf, prepost, before, count, from, force, for
     r = await get(key, count * (cfg.aggregate ? cfg.aggregate / cfg.spacing : 1));
     const base = r.bars.map(toChart);
     bars = cfg.aggregate ? aggregateSessions(base, cfg.aggregate, { anchor: info.sessionOpen != null ? (x) => sessionStart(x, info.sessionOpen) : null, trimFirst: true }) : base;
+  }
+  // Overnight candles between the evening's after-hours and the next morning's pre-market.
+  if (alp && prepost && bars.length && isUsStock(info)) {
+    const lo = bars[0].time, hi = forward ? bars[bars.length - 1].time + 60 : before;
+    const minutes = await overnightMinutes(alp.symbol, toUtc(lo), toUtc(hi));
+    if (minutes) bars = mergeOvernight(bars, overnightBars(minutes, t.sec), lo, hi);
   }
   // A US stock or ETF read from what Yahoo keeps because no Alpaca key is set: a free key would give
   // it 1-minute history back to 2016 (the page says so where the history runs out).

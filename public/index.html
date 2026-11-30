@@ -84,7 +84,7 @@
 
     <div class="spacer"></div>
 
-    <button id="ext-btn" class="tb-btn" title="Extended hours: pre-market and after-hours trades move intraday stock candles (overnight trades show as a price line)" data-i18n-title="app.hdr.extTip" data-i18n="app.hdr.ext" hidden>Ext</button>
+    <button id="ext-btn" class="tb-btn" title="Extended hours: Extended hours: pre-market, after-hours and overnight trades build intraday stock candles (overnight history needs an Alpaca key)" data-i18n-title="app.hdr.extTip" data-i18n="app.hdr.ext" hidden>Ext</button>
     <button id="log-btn" class="tb-btn" title="Logarithmic price scale" data-i18n-title="app.hdr.logTip" data-i18n="app.hdr.log">Log</button>
     <button id="settings-btn" class="tb-btn icon" title="Data sources, language &amp; settings" aria-label="Data sources, language &amp; settings" data-i18n-title="app.hdr.settings" data-i18n-aria-label="app.hdr.settings">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
@@ -430,6 +430,8 @@
           <p class="form-note" data-i18n-html="app.set.serverNote">Anyone can run the optional server (<code>npm start</code>) for keyless Yahoo data, screeners and live US lists.
             Leave this empty to use the server of the site you're on, if it has one.</p>
         </details>
+        <label><span data-i18n="tz.title">Time axis</span><select id="set-timeaxis" class="field"><option value="exchange" data-i18n="tz.exchange">Exchange time (New York for US stocks)</option><option value="local" data-i18n="tz.local">My local time</option></select></label>
+        <p class="form-note" data-i18n="tz.hint">Stock charts: the time axis and the crosshair's time show the exchange's clock, or yours. Applies when you save.</p>
         <div class="set-sec" data-i18n="wm.title">Chart watermark</div>
         <label class="set-check"><input type="checkbox" id="set-wm-name"><span data-i18n="wm.showName">Show the symbol's name in the middle of the chart</span></label>
         <label><span data-i18n="wm.text">Text at the top of every chart</span><input id="set-wm-text" class="field" autocomplete="off" spellcheck="false" placeholder="Same for all symbols" data-i18n-placeholder="wm.textPh"></label>

@@ -94,7 +94,8 @@ A free, open-source charting platform.
   - A bar-close countdown.
   - Light and dark themes, with five presets (Crimson, Ember, Dusk, Signal, Ink).
   - **Every color is yours to pick:** accent, background, panels, text, chart background, grid, crosshair, up/down candles, wicks and line charts. Open the palette button in the header.
-- **Extended hours:** on intraday stock charts, pre-market and after-hours trades build candles too, with full history (the **Ext** button turns it off). Overnight trades (20:00–04:00 New York time) have no free candle history, so they show as an "Overnight" price line, as do all extended-hours trades on daily and longer charts.
+- **Time axis:** stock charts show the exchange's own clock by default (the New York open is 9:30). In Settings (the gear), *Time axis* → *My local time* shows the time axis and the crosshair's time on your clock instead (the open is 15:30 in Vienna); it applies when you save. Daylight saving is handled for both places, including the weeks when the US and Europe change on different days. Only what is shown changes: bars, drawings and alerts keep their times. Crypto charts always use your local time, and daily and longer charts show dates only.
+- **Extended hours:** on intraday stock charts, pre-market, after-hours and overnight trades (20:00–04:00 New York time) build candles too (the **Ext** button turns it off). Overnight history comes from Alpaca's overnight feed with your own free Alpaca key (Settings → History; 15 minutes delayed on the free plan); without a key, overnight candles are built from the trades seen while the app is open. On daily and longer charts, extended-hours trades show as a price line.
 
 **Indicators**
 - **100 built in, by category:**
@@ -549,7 +550,7 @@ On Windows (cmd): `set WICKLINE_SETTINGS_FILE=D:\Daten\wickline-settings.json` a
   - Prices on screen update live. % change can lag by a session; for real-time movers, use the screeners (server).
 - **When charts move:** only while their market trades.
   - Crypto trades 24/7; forex around the clock on weekdays.
-  - Stocks: intraday candles include pre-market and after-hours trades (turn off with **Ext**). Overnight trades, and extended-hours trades on daily and longer charts, show as a separate price line.
+  - Stocks: intraday candles include pre-market, after-hours and overnight trades (turn off with **Ext**; overnight history needs an Alpaca key). Extended-hours trades on daily and longer charts show as a separate price line.
 - **News** comes from the outlets' public RSS feeds. Wickline shows each headline and links to the article on the outlet's site. The economic and earnings calendars come from Yahoo (unofficial, like its prices), and Fed meeting dates from the Federal Reserve's website. Yahoo's free data has no forecasts for most releases (none outside the US), so that column usually stays empty. Earnings outside the US show EPS in the company's own currency and market caps converted to dollars. A few countries' releases have no fixed day yet; those show as "TBC".
 - **Alerts** are checked while Wickline is open (the app or a browser tab). Nothing runs in the cloud.
 - **Paper trading** fills orders while Wickline is open, at the prices it receives. When the price moves past a level between two live trades, a limit order (or take profit) fills at its own price and a stop (or stop loss) fills at the next trade, like a real stop would with slippage. In a replay it walks each candle open → low → high → close for a rising candle (open → high → low → close for a falling one), and fills a gap at the open. P&L is in each market's own currency and isn't converted.

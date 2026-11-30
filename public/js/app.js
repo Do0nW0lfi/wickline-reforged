@@ -10,6 +10,7 @@ import {
   ChartView, normalizeChartState, cloneChartState, closeSettings, settingsOpen, CHART_TYPES,
   refreshWatermarks,
 } from './chart-view.js';
+import { timeAxisMode } from './tz-display.js';
 import { getWatermark, setWatermark, MAX_TEXT as WM_MAX } from './watermark.js';
 import {
   PRESETS, FIELDS, palette, presetId, isCustomized, currentMode, applyAppearance, onAppearanceChange,
@@ -600,6 +601,7 @@ window.addEventListener('wickline:alpaca', () => {
 function openSettings() {
   openHistorySettings(); // downloaded history: only with the app's own server
   $('#set-lang').value = savedLang() ?? '';
+  $('#set-timeaxis').value = timeAxisMode();
   $('#set-wm-name').checked = getWatermark().name;
   $('#set-wm-text').value = getWatermark().text;
   $('#set-td-key').value = settings.tdKey;
@@ -725,6 +727,7 @@ $('#settings-form').addEventListener('submit', async (e) => {
   settings.set('tdRate', Math.max(1, Math.round(Number($('#set-td-rate').value) || 8)));
   settings.set('apiBase', $('#set-api').value.trim());
   setLang($('#set-lang').value || null); // '' = follow the system
+  store.set('timeAxis', $('#set-timeaxis').value === 'local' ? 'local' : 'exchange');
   settingsModal.hidden = true;
   location.reload(); // simplest way to reconnect every chart with the new sources
 });

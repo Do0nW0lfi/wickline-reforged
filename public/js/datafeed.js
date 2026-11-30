@@ -653,10 +653,10 @@ class YahooFeed {
       if (this.closed) return;
       if (!streaming) { streaming = true; status('live'); }
       quiet();
-      // Candles: the regular session, plus pre-market and after-hours when extended hours are on
-      // (both have full history). Overnight trades have no candle history in any free source, so
-      // they're shown as a price line instead of candles that wouldn't connect to the history.
-      const candle = t.m === REGULAR_SESSION || (this.ext && (t.m === PRE_MARKET || t.m === AFTER_HOURS));
+      // Candles: the regular session, plus pre-market, after-hours and overnight when extended hours
+      // are on. Overnight history comes from the user's Alpaca key (server); without one, candles
+      // only build from the trades seen while the app is open. With Ext off, they're a price line.
+      const candle = t.m === REGULAR_SESSION || (this.ext && (t.m === PRE_MARKET || t.m === AFTER_HOURS || t.m > AFTER_HOURS));
       if (!candle) {
         extended?.({ price: t.p, session: t.m, time: t.t });
         return;

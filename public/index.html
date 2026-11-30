@@ -435,6 +435,11 @@
         <div class="set-sec" data-i18n="wm.title">Chart watermark</div>
         <label class="set-check"><input type="checkbox" id="set-wm-name"><span data-i18n="wm.showName">Show the symbol's name in the middle of the chart</span></label>
         <label><span data-i18n="wm.text">Text at the top of every chart</span><input id="set-wm-text" class="field" autocomplete="off" spellcheck="false" placeholder="Same for all symbols" data-i18n-placeholder="wm.textPh"></label>
+        <div class="set-sec" data-i18n="hook.title">Alert webhook</div>
+        <label><span data-i18n="hook.url">Send alerts to</span><input id="set-hook-url" class="field" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:8787/alerts" data-i18n-placeholder="hook.urlPh"></label>
+        <label><span data-i18n="hook.token">Token (optional)</span><input id="set-hook-token" class="field" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="set-hook-row"><button type="button" id="set-hook-test" class="btn-ghost" data-i18n="hook.test">Send test alert</button><span id="set-hook-status" class="form-note"></span></div>
+        <p class="form-note" data-i18n="hook.note">Every alert that triggers is also sent as JSON to this address (a POST), for example to service/wickline-alerts.py, which keeps them in a SQLite database. Needs the desktop app or npm start. The token is sent as "Authorization: Bearer …".</p>
         <p id="set-status" class="form-note set-status"></p>
         <div class="pop-actions"><button type="button" id="set-test" class="btn-ghost" data-i18n="app.set.testKey" hidden>Test key</button><button type="submit" class="btn-primary" data-i18n="common.save">Save</button></div>
       </form>

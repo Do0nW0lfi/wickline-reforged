@@ -758,6 +758,8 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .form-note code { font: 11.5px var(--mono); color: var(--accent-text); }
 .settings-card { width: min(520px, 100%); }
 .settings-card .form label { grid-template-columns: 140px 1fr; }
+.set-hook-row { display: flex; align-items: center; gap: 10px; }
+.set-hook-row .form-note { margin: 0; }
 /* Many settings: the form scrolls, the Save row stays in view at the bottom. */
 .settings-card .form { overflow-y: auto; min-height: 0; padding-bottom: 0; }
 .settings-card .form > .pop-actions { position: sticky; bottom: 0; margin-top: 4px; padding: 10px 0 16px; background: var(--panel); }

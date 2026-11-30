@@ -26,6 +26,7 @@ import { parseTf, yahooPlan, basePlan, aggregateSessions, sessionStart } from '.
 import { offsetAt } from './lib/tz.mjs';
 import { History } from './lib/history.mjs';
 import { overnightBars, mergeOvernight } from './lib/overnight.mjs';
+import { cleanHookUrl, cleanAlert, deliver } from './lib/alert-hook.mjs';
 import { SETTINGS_LIMIT, cleanSettings, readSettings, resolveSettingsPath, writeSettings } from './lib/settings-file.mjs';
 import { monthOf } from './lib/history-store.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
@@ -547,6 +548,25 @@ async function handleSettings(req, res) {
     }
   } catch (e) {
     return sendPrivate(res, e.status || 500, { error: e.status ? e.message : 'Could not save the settings' });
+  }
+}
+
+/**
+ * A triggered alert for the user's webhook (lib/alert-hook.mjs): the page sends { url, token, alert } and this
+ * server delivers it, in the background with retries. Only Wickline's own page may use it (same check as the history).
+ */
+async function handleAlertHook(req, res) {
+  if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
+  try {
+    const body = await readJson(req);
+    const url = cleanHookUrl(body.url), alert = cleanAlert(body.alert);
+    if (!url || !alert) return sendPrivate(res, 400, { error: 'Needs an http(s) url and an alert' });
+    const token = typeof body.token === 'string' ? body.token.trim().slice(0, 500) : '';
+    if (body.test) return sendPrivate(res, 200, await deliver(url, token, alert, { delays: [] })); // the Settings "Test" button: answer now
+    deliver(url, token, alert).then((r) => { if (!r.ok) console.warn(`Alert webhook: not delivered to ${url} (${r.error})`); });
+    return sendPrivate(res, 202, { queued: true });
+  } catch (e) {
+    return sendPrivate(res, e.status || 500, { error: e.status ? e.message : 'Could not send the alert' });
   }
 }
 
@@ -1445,6 +1465,7 @@ async function routeRequest(req, res) {
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
   const historyPost = req.method === 'POST' && url.pathname.startsWith('/api/history/');
   if (url.pathname === '/api/settings' && (req.method === 'GET' || req.method === 'POST')) return handleSettings(req, res);
+  if (url.pathname === '/api/alert-hook' && req.method === 'POST') return handleAlertHook(req, res);
   if (req.method !== 'GET' && !historyPost) { res.writeHead(405); return res.end(); }
   if (url.pathname.startsWith('/api/')) return handleApi(url, req, res);
 

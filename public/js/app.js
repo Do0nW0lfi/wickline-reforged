@@ -11,6 +11,7 @@ import {
   refreshWatermarks,
 } from './chart-view.js';
 import { timeAxisMode } from './tz-display.js';
+import { loadHook, saveHook, hookPayload, sendAlert, testHook } from './alert-hook.js';
 import { getWatermark, setWatermark, MAX_TEXT as WM_MAX } from './watermark.js';
 import {
   PRESETS, FIELDS, palette, presetId, isCustomized, currentMode, applyAppearance, onAppearanceChange,
@@ -604,6 +605,9 @@ function openSettings() {
   $('#set-timeaxis').value = timeAxisMode();
   $('#set-wm-name').checked = getWatermark().name;
   $('#set-wm-text').value = getWatermark().text;
+  $('#set-hook-url').value = loadHook().url;
+  $('#set-hook-token').value = loadHook().token;
+  $('#set-hook-status').textContent = '';
   $('#set-td-key').value = settings.tdKey;
   $('#set-td-rate').value = settings.tdRate;
   $('#set-api').value = settings.apiBase;
@@ -720,6 +724,13 @@ $('#set-test').addEventListener('click', async () => {
 $('#set-wm-text').maxLength = WM_MAX;
 $('#set-wm-name').addEventListener('change', (e) => { setWatermark({ name: e.target.checked }); refreshWatermarks(); });
 $('#set-wm-text').addEventListener('input', (e) => { setWatermark({ text: e.target.value }); refreshWatermarks(); });
+$('#set-hook-test').addEventListener('click', async () => {
+  const url = $('#set-hook-url').value.trim(), out = $('#set-hook-status');
+  if (!url) { out.textContent = t('hook.needUrl'); return; }
+  out.textContent = '…';
+  const r = await testHook(url, $('#set-hook-token').value.trim());
+  out.textContent = r.ok ? t('hook.testOk') : r.error === 'server' ? t('hook.needServer') : t('hook.testFail', { error: r.error });
+});
 $('#settings-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!(await saveProxySettings())) return;
@@ -727,6 +738,7 @@ $('#settings-form').addEventListener('submit', async (e) => {
   settings.set('tdRate', Math.max(1, Math.round(Number($('#set-td-rate').value) || 8)));
   settings.set('apiBase', $('#set-api').value.trim());
   setLang($('#set-lang').value || null); // '' = follow the system
+  saveHook({ url: $('#set-hook-url').value, token: $('#set-hook-token').value });
   store.set('timeAxis', $('#set-timeaxis').value === 'local' ? 'local' : 'exchange');
   settingsModal.hidden = true;
   location.reload(); // simplest way to reconnect every chart with the new sources
@@ -1415,6 +1427,7 @@ const alerts = new AlertManager({
   onTrigger: (a) => {
     const what = alertText(a.condition, displayTicker(a.symbol), formatNumber(a.price, smartDecimals(a.price)));
     chime();
+    sendAlert(hookPayload(a, displayTicker(a.symbol), what)); // to the webhook, if one is set (Settings)
     const card = document.createElement('div');
     card.className = 'alert-toast';
     card.innerHTML = `<b>🔔 ${esc(what)}</b><span>${esc(t('alert.now', { price: formatNumber(a.triggerPrice, smartDecimals(a.triggerPrice)) }))}${a.message ? ` · ${esc(a.message)}` : ''}</span><button aria-label="${esc(t('alert.dismiss'))}">×</button>`;

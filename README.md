@@ -171,6 +171,7 @@ A free, open-source charting platform.
 - **Templates:** the template button in a drawing's toolbar (next to the pencil) keeps the look of a tool: color, line style and thickness, arrow size, label switch, or a Fib's levels and options. Every tool has a **default**, which every new drawing of that tool starts with (use ⟳ on the Default row to take the selected drawing's look; × goes back to the built-in look), and up to **5 custom templates** with names of your own: save the selected drawing's look as a new one, click a template to apply it to the selected drawing, ⟳ to overwrite it with the current look, ✎ to rename, × to delete. Templates are shared by all charts, saved in the settings (so they go into the settings file too), and apply to the tool only, not to drawings you already made. The Measure tool has no look to save.
 - **Level lines on demand:** hold **Shift** while placing or dragging a trend line, ray, extended line, arrow or channel and it snaps to exactly 0°.
 - **Price alerts:** crossing, crossing up or crossing down. You get a sound, an on-screen message and an optional desktop notification. Create them from a horizontal line with one click.
+- **Alert webhook:** in Settings, *Alert webhook* sends every triggered alert as JSON (a POST, with an optional bearer token) to an address of yours; failed deliveries are retried. `service/wickline-alerts.py` is a small Linux service that receives them and keeps them in a SQLite database. See [Alert receiver](#alert-receiver).
 
 **Everything else**
 - Watchlist with live prices: drag symbols into any order, and group them into your own sections (add one with the button next to +, double-click its name to rename it, click it to collapse it). Keep several watchlists: the menu above the list switches between them, and the buttons next to it add, rename and delete one (up to 50). Each list has its own symbols and sections. A watchlist saved by an earlier version becomes the first list. Drag the dividers in the column header (Symbol | Last | Chg%) to set the column widths, and the panel's left edge to make the whole panel wider or narrower; double-click a divider or the edge to reset. The widths are saved, and apply to Markets as well. The panel can be made very narrow (down to 170 px): the columns then shrink together and the texts are cut off with “…”. Under each ticker the watchlist shows the name of the instrument (company, index or fund name; the coin's name for crypto, or the pair such as “WIF / USDT”), not the data source. Names that came with a quote are remembered, so the list shows them right away next time. **Flags:** hover a row and click the small flag next to the ticker to flag it in one of six colors (red, orange, yellow, green, blue, purple) or remove the flag; flagged rows get a colored stripe. A symbol has one flag in all watchlists.
@@ -524,7 +525,23 @@ Web app (public/, plain static files), in the window or any browser:
 
 Charts are rendered with [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/), an open-source (Apache-2.0) charting library.
 
-### Settings in a file
+### Alert receiver
+
+`service/wickline-alerts.py` listens on a port and stores every alert Wickline sends in a SQLite file. It needs only Python 3.8+ (no packages).
+
+```
+python3 service/wickline-alerts.py --host 0.0.0.0 --port 8787 --db /var/lib/wickline-alerts/alerts.db --token SECRET
+```
+
+Then, in Wickline: Settings → *Alert webhook* → `http://<that computer>:8787/alerts` and the token → *Send test alert*. This needs the desktop app or `npm start` (the server sends the alerts, the page can't). Only alerts that trigger while Wickline is open are sent.
+
+- `POST /alerts` stores an alert; the same alert twice is stored once. `GET /alerts?limit=100&symbol=NVDA&since=<unix ms>&before=<id>` reads them (newest first); `GET /health`.
+- Without `--token` anyone who can reach the port can read and add alerts: bind to `127.0.0.1` (the default) or set a token. The service also reads `WICKLINE_ALERTS_HOST`, `_PORT`, `_DB` and `_TOKEN`.
+- The table is `alerts` (`received_at`, `symbol`, `ticker`, `condition`, `price`, `trigger_price`, `triggered_at`, `message`, `text`, `raw` JSON …): `sqlite3 alerts.db "select datetime(triggered_at/1000,'unixepoch'), ticker, condition, price, trigger_price from alerts order by id desc limit 20"`.
+- `service/wickline-alerts.service` is a systemd unit (the steps are in its first lines).
+- The webhook address and token are kept with the other settings (also in the settings file, if you use one).
+
+## Settings in a file
 
 [#settings-in-a-file](#settings-in-a-file)
 

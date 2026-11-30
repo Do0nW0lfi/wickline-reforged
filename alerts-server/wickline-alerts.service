@@ -1,0 +1,27 @@
+# systemd unit for the Wickline alert receiver.
+#   sudo useradd --system --home /var/lib/wickline-alerts --create-home --shell /usr/sbin/nologin wickline-alerts
+#   sudo install -m 755 wickline-alerts.py /usr/local/bin/wickline-alerts.py
+#   sudo install -m 644 wickline-alerts.service /etc/systemd/system/
+#   sudo systemctl edit wickline-alerts   (to set the token, see Environment= below) 
+#   sudo systemctl enable --now wickline-alerts
+[Unit]
+Description=Wickline alert receiver (SQLite)
+After=network.target
+
+[Service]
+User=wickline-alerts
+Environment=WICKLINE_ALERTS_HOST=0.0.0.0
+Environment=WICKLINE_ALERTS_PORT=8787
+Environment=WICKLINE_ALERTS_DB=/var/lib/wickline-alerts/alerts.db
+# Environment=WICKLINE_ALERTS_TOKEN=change-me
+ExecStart=/usr/bin/python3 /usr/local/bin/wickline-alerts.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/wickline-alerts
+
+[Install]
+WantedBy=multi-user.target

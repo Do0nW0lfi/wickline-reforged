@@ -6,7 +6,8 @@
 //  YAHOO     stocks, ETFs, funds, indices, forex, futures, bonds — Yahoo through the optional
 //            server, or Twelve Data (visitor's free key) + Yahoo's live stream on a static site
 
-import { apiUrl, dataMode } from './env.js';
+import { apiUrl, dataMode, isServerMode } from './env.js';
+import { sessionOfMarketHours, extQuote, hasExtendedHours } from './ext-hours.js';
 import { historyReady, cryptoOlder, cryptoWindow, yahooOlder, prefetchHistory } from './history.js';
 import { YahooDirectStream } from './yahoo-direct.js';
 import { tdBars, tdSearch, tdQuotes } from './twelvedata.js';
@@ -881,9 +882,11 @@ export async function loadUniverse(id) {
  * (watchlist and alerts yes; the Markets browser no).
  */
 export class QuoteStream {
-  constructor(onQuote, { useCredits = false } = {}) {
+  /** ext: quotes also carry `ext` (the last pre-market, after-hours or overnight trade of a US stock, kept apart from its regular price: the watchlist's). */
+  constructor(onQuote, { useCredits = false, ext = false } = {}) {
     this.onQuote = onQuote;
     this.useCredits = useCredits;
+    this.ext = ext;
     this.sockets = [];
     this.timers = [];
     this.unsubs = [];
@@ -971,28 +974,64 @@ export class QuoteStream {
     open();
   }
 
+  /** One live Yahoo trade. In the watchlist, a US stock's extended-hours trades don't move its price: they're its `ext` quote. */
+  tick(ticker, t, base) {
+    if (this.ext && base.extOk && t.m !== 1) {
+      base.ext = { price: t.p, session: sessionOfMarketHours(t.m), time: t.t };
+      this.emitExt(ticker);
+      return;
+    }
+    base.lastTickAt = Date.now();
+    if (base.extOk && t.m === 1) { base.regular = t.p; base.ext = null; }
+    const change = base.prevClose ? ((t.p - base.prevClose) / base.prevClose) * 100
+      : Number.isFinite(t.cp) ? t.cp : null; // the stream's own % change (static site)
+    this.onQuote(`YAHOO:${ticker}`, { price: t.p, change, precision: base.precision, ...(base.extOk ? { ext: null } : {}) });
+  }
+
+  /** Reports a stock's extended-hours quote (or none) next to its regular price. */
+  emitExt(ticker) {
+    const base = this.yahooBase.get(ticker);
+    if (!base) return;
+    this.onQuote(`YAHOO:${ticker}`, { ext: extQuote(base.ext, base.regular) });
+  }
+
   startYahoo(tickers, gen) {
     // Live ticks move the price; a slow poll supplies the previous close for the % change.
     for (const ticker of tickers) {
       this.unsubs.push(yahooLive.subscribe(ticker, (t) => {
         if (gen !== this.gen) return;
         const base = this.yahooBase.get(ticker) || {};
-        base.lastTickAt = Date.now();
         this.yahooBase.set(ticker, base);
-        const change = base.prevClose ? ((t.p - base.prevClose) / base.prevClose) * 100
-          : Number.isFinite(t.cp) ? t.cp : null; // the stream's own % change (static site)
-        this.onQuote(`YAHOO:${ticker}`, { price: t.p, change, precision: base.precision });
+        if (this.ext && base.extOk === undefined && isServerMode()) { base.held = t; return; } // what kind of stock this is comes with the first poll
+        this.tick(ticker, t, base);
       }));
     }
     const apply = (rows) => {
       for (const r of rows) {
         const base = this.yahooBase.get(r.symbol) || {};
-        Object.assign(base, { prevClose: r.prevClose, precision: r.precision ?? base.precision });
+        Object.assign(base, { prevClose: r.prevClose, precision: r.precision ?? base.precision, regular: r.price });
+        if (this.ext && isServerMode()) base.extOk = hasExtendedHours(r.type, r.tz, r.symbol);
         this.yahooBase.set(r.symbol, base);
+        if (base.held) { const t = base.held; base.held = null; this.tick(r.symbol, t, base); }
+        else if (base.extOk) this.emitExt(r.symbol);
         // Don't overwrite a fresher streamed price with the polled one.
         if (!base.lastTickAt || Date.now() - base.lastTickAt > 60000) {
           this.onQuote(`YAHOO:${r.symbol}`, { price: r.price, change: r.change, precision: r.precision, name: r.name });
         }
+      }
+    };
+    // The newest extended-hours price of each US stock (the stream only has what trades after it opened).
+    const pollExt = async () => {
+      const list = tickers.filter((tk) => this.yahooBase.get(tk)?.extOk);
+      if (!this.ext || !list.length) return;
+      const rows = await getJson(apiUrl(`api/yahoo/ext?symbols=${encodeURIComponent(list.join(','))}`));
+      if (gen !== this.gen) return;
+      for (const r of rows) {
+        const base = this.yahooBase.get(r.symbol);
+        if (!base) continue;
+        if (r.ext && (!base.ext || r.ext.time >= base.ext.time)) base.ext = r.ext;
+        else if (!r.ext && base.ext && base.ext.time < r.last) base.ext = null; // the regular session has traded since
+        this.emitExt(r.symbol);
       }
     };
     const poll = async () => {
@@ -1001,6 +1040,7 @@ export class QuoteStream {
       try {
         if ((await dataMode()) === 'server') {
           apply(await getJson(apiUrl(`api/yahoo/quotes?symbols=${encodeURIComponent(tickers.join(','))}`)));
+          await pollExt().catch(() => {});
         } else {
           // Static site: prices come from the live stream; the visitor's Twelve Data key, if
           // they added one, also fills in quotes while markets are closed (every 10 minutes).

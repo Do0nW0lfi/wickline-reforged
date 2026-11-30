@@ -95,6 +95,7 @@ export default {
   'hook.testOk': '已送達。',
   'hook.testFail': '未送達：{error}',
   'hook.note': '每個觸發的提醒還會以 JSON 傳送到此位址（POST），例如 service/wickline-alerts.py，它會把提醒存入 SQLite 資料庫。需要桌面應用程式或 npm start。權杖以「Authorization: Bearer …」傳送。',
+  'ext.tint': '在圖表中為盤前、盤後與夜盤著色（美股，開啟 Ext 時）',
   'app.hdr.extTip': '延長交易時段：盤前、盤後與夜盤交易會計入股票的日內K線（夜盤歷史需要 Alpaca 金鑰）',
   'app.hdr.log': '對數',
   'app.hdr.logTip': '對數價格座標',

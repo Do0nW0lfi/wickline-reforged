@@ -97,6 +97,7 @@ export default {
   'hook.testOk': 'Delivered.',
   'hook.testFail': 'Not delivered: {error}',
   'hook.note': 'Every alert that triggers is also sent as JSON to this address (a POST), for example to service/wickline-alerts.py, which keeps them in a SQLite database. Needs the desktop app or npm start. The token is sent as "Authorization: Bearer …".',
+  'ext.tint': 'Colour pre-market, after-hours and overnight in the chart (US stocks, with Ext on)',
   'app.hdr.extTip': 'Extended hours: pre-market, after-hours and overnight trades build intraday stock candles (overnight history needs an Alpaca key)',
   'app.hdr.log': 'Log',
   'app.hdr.logTip': 'Logarithmic price scale',

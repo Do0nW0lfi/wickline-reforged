@@ -590,6 +590,14 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .wl-sym small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl-price, .wl-chg { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .wl-price { color: var(--text-strong); border-radius: 3px; padding: 1px 2px; }
+/* The watchlist's cells hold the value and, under it, the extended-hours one (see QuoteList.paintExt). */
+#wl-rows .wl-price, #wl-rows .wl-chg { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; overflow: visible; padding: 0; line-height: 1.25; }
+.wl-pv, .wl-cv, .wl-xp, .wl-xc { max-width: 100%; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wl-pv { color: var(--text-strong); border-radius: 3px; padding: 1px 2px; }
+.wl-xp, .wl-xc { font-size: 10.5px; color: var(--muted); }
+.wl-xc.up { color: var(--up); }
+.wl-xc.down { color: var(--down); }
+.wl-xd { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
 .wl-del, .wl-star { color: var(--muted); width: 24px; height: 24px; border-radius: 4px; display: grid; place-items: center; }
 .wl-del { opacity: 0; font-size: 18px; line-height: 1; }
 .wl-row:hover .wl-del { opacity: 1; }

@@ -95,6 +95,7 @@ export default {
   'hook.testOk': '전달되었습니다.',
   'hook.testFail': '전달 실패: {error}',
   'hook.note': '발동한 모든 알림은 JSON으로 이 주소에도 전송됩니다(POST). 예: service/wickline-alerts.py(SQLite 데이터베이스에 저장). 데스크톱 앱 또는 npm start가 필요합니다. 토큰은 "Authorization: Bearer …"로 전송됩니다.',
+  'ext.tint': '프리마켓·애프터마켓·야간을 차트에 색으로 구분 (미국 주식, Ext 켜짐)',
   'app.hdr.extTip': '시간외 거래: 프리마켓·애프터마켓·야간 체결을 주식 분봉 캔들에 반영 (야간 이력은 Alpaca 키 필요)',
   'app.hdr.log': '로그',
   'app.hdr.logTip': '로그 가격 스케일',

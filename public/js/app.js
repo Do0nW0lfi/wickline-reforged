@@ -8,9 +8,10 @@ import { TimeframeBar, IntervalBox } from './timeframe-ui.js';
 import { INDICATORS, CATEGORIES, categoryLabel } from './indicators.js';
 import {
   ChartView, normalizeChartState, cloneChartState, closeSettings, settingsOpen, CHART_TYPES,
-  refreshWatermarks,
+  refreshWatermarks, refreshSessionBands,
 } from './chart-view.js';
 import { timeAxisMode } from './tz-display.js';
+import { sessionTint, setSessionTint } from './ext-hours-setting.js';
 import { loadHook, saveHook, hookPayload, sendAlert, testHook } from './alert-hook.js';
 import { getWatermark, setWatermark, MAX_TEXT as WM_MAX } from './watermark.js';
 import {
@@ -604,6 +605,7 @@ function openSettings() {
   $('#set-lang').value = savedLang() ?? '';
   $('#set-timeaxis').value = timeAxisMode();
   $('#set-wm-name').checked = getWatermark().name;
+  $('#set-ext-tint').checked = sessionTint();
   $('#set-wm-text').value = getWatermark().text;
   $('#set-hook-url').value = loadHook().url;
   $('#set-hook-token').value = loadHook().token;
@@ -721,6 +723,7 @@ $('#set-test').addEventListener('click', async () => {
   }
 });
 // The watermark applies at once (no Save needed): every chart shows it as you type.
+$('#set-ext-tint').addEventListener('change', (e) => { setSessionTint(e.target.checked); refreshSessionBands(); });
 $('#set-wm-text').maxLength = WM_MAX;
 $('#set-wm-name').addEventListener('change', (e) => { setWatermark({ name: e.target.checked }); refreshWatermarks(); });
 $('#set-wm-text').addEventListener('input', (e) => { setWatermark({ text: e.target.value }); refreshWatermarks(); });
@@ -1196,6 +1199,7 @@ function saveLists() {
 const saveCollapsed = () => { wlState = setCollapsed(wlState, [...collapsedSections]); saveLists(); };
 let flags = loadFlags(store.get('flags', null)); // symbol -> flag color id, for every watchlist
 const watchlistList = new QuoteList($('#wl-rows'), {
+  ext: true, // pre-market / after-hours / overnight price under the regular one
   flagOf: (full) => flags[full] ?? null,
   onFlag: (full, id) => {
     flags = setFlag(flags, full, id);

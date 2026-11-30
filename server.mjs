@@ -23,7 +23,8 @@ import { optionsQuery, optionsBody } from './lib/options.mjs';
 import { communityFile, isCommunityPath } from './lib/community.mjs';
 import { envProxy, onServerProxyChange, setServerProxy } from './lib/proxy.mjs';
 import { parseTf, yahooPlan, basePlan, aggregateSessions, sessionStart } from './public/js/timeframes.js';
-import { offsetAt } from './lib/tz.mjs';
+import { offsetAt, tzOffset } from './lib/tz.mjs';
+import { sessionOfTime } from './public/js/ext-hours.js';
 import { History } from './lib/history.mjs';
 import { overnightBars, mergeOvernight } from './lib/overnight.mjs';
 import { cleanHookUrl, cleanAlert, deliver } from './lib/alert-hook.mjs';
@@ -641,10 +642,45 @@ async function yahooQuotes(symbols) {
         change: prev ? ((price - prev) / prev) * 100 : null,
         precision: Number.isInteger(m.priceHint) ? m.priceHint : 2,
         exchange: m.fullExchangeName || m.exchangeName || '',
+        type: m.instrumentType || '',
+        tz: m.exchangeTimezoneName || '',
       };
     });
   }));
   return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])).filter((q) => Number.isFinite(q.price));
+}
+
+/**
+ * The last extended-hours price of US stocks, for the watchlist: the newest 5-minute bar of the latest trading
+ * day (pre-market and after-hours included) if it lies outside the regular session. A symbol without one (the
+ * last bar is regular, or too old) answers ext: null. `last` is the newest bar's time, ms.
+ */
+async function yahooExt(symbols) {
+  const out = [];
+  let next = 0;
+  const work = async () => {
+    while (next < symbols.length) {
+      const symbol = symbols[next++];
+      try {
+        const json = await yahooGet(`/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d&includePrePost=true`, 20000);
+        const r = json.chart?.result?.[0];
+        const close = r?.indicators?.quote?.[0]?.close || [];
+        const ts = r?.timestamp || [];
+        let i = close.length - 1;
+        while (i >= 0 && !Number.isFinite(close[i])) i--;
+        if (i < 0 || !ts[i]) continue;
+        const t = ts[i];
+        const session = sessionOfTime(t + tzOffset('America/New_York', t));
+        const fresh = Date.now() / 1000 - t < 4 * 86400;
+        out.push({
+          symbol, last: t * 1000,
+          ext: session !== 'reg' && fresh ? { price: Number(close[i].toPrecision(7)), session, time: t * 1000 } : null,
+        });
+      } catch { /* this one next time */ }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, work));
+  return out;
 }
 
 const SCREENERS = new Set([
@@ -1368,6 +1404,10 @@ async function handleApi(url, req, res) {
       const symbol = p.get('symbol');
       if (!symbol) return sendJson(res, 400, { error: 'symbol required' });
       return sendJson(res, 200, await yahooChart(symbol, p.get('tf') || '1D', p.get('live') === '1', p.get('prepost') === '1'));
+    }
+    if (url.pathname === '/api/yahoo/ext') {
+      const symbols = (p.get('symbols') || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 60);
+      return sendJson(res, 200, await yahooExt(symbols));
     }
     if (url.pathname === '/api/yahoo/quotes') {
       const symbols = (p.get('symbols') || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 200);

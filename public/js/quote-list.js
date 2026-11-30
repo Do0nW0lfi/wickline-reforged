@@ -6,6 +6,7 @@ import { nameFor, rememberName } from './names.js';
 import { flagColor } from './flags.js';
 import { openFlagMenu } from './flag-menu.js';
 import { esc, formatNumber, smartDecimals, fixed } from './util.js';
+import { SESSION_COLORS } from './ext-hours.js';
 import { t } from './i18n.js';
 
 const ICON_STAR = '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="currentColor"/></svg>';
@@ -19,6 +20,7 @@ export class QuoteList {
    *       empty: text when the list is empty,
    *       onMove(from, to): rows can be dragged; the entry at index `from` goes before the one at `to`,
    *       flagOf(full) → a flag id or null, onFlag(full, id | null) → a flag button on every row (the watchlist's),
+   *       ext: true → under the price and the change, a US stock's last pre-market / after-hours / overnight price and its change from the regular close,
    *       sections: { onToggle(name), onRename(name, newName), onRemove(name) } for section rows.
    */
   constructor(el, opts) {
@@ -27,7 +29,7 @@ export class QuoteList {
     this.items = [];
     this.active = null;
     this.quotes = new Map();
-    this.stream = new QuoteStream((full, q) => this.onQuote(full, q), { useCredits: !!opts.useCredits });
+    this.stream = new QuoteStream((full, q) => this.onQuote(full, q), { useCredits: !!opts.useCredits, ext: !!opts.ext });
     el.addEventListener('click', (e) => {
       if (this.dragged) return; // the click that ends a drag
       const sec = e.target.closest('.wl-sec');
@@ -89,11 +91,11 @@ export class QuoteList {
         </div>`;
       }
       return `
-      <div class="wl-row${it.full === this.active ? ' active' : ''}" data-i="${i}" data-sym="${esc(it.full)}" title="${esc(it.name || '')}"${hidden ? ' hidden' : ''}>
+      <div class="wl-row${it.full === this.active ? ' active' : ''}" data-i="${i}" data-sym="${esc(it.full)}" data-name="${esc(it.name || '')}" title="${esc(it.name || '')}"${hidden ? ' hidden' : ''}>
         ${this.opts.onMove ? '<span class="wl-grip" aria-hidden="true"></span>' : ''}
         <span class="wl-sym">${this.tickerHtml(it.full)}<small>${esc(it.name || nameFor(it.full))}</small></span>
-        <span class="wl-price">—</span>
-        <span class="wl-chg">—</span>
+        <span class="wl-price"><span class="wl-pv">—</span>${this.opts.ext ? '<small class="wl-xp" hidden></small>' : ''}</span>
+        <span class="wl-chg"><span class="wl-cv">—</span>${this.opts.ext ? '<small class="wl-xc" hidden></small>' : ''}</span>
         ${onRemove ? `<button class="wl-del" title="${t('common.remove')}" aria-label="${t('common.remove')}">×</button>` : ''}
         ${onStar ? `<button class="wl-star" title="${t('mk.watchToggleTitle')}" aria-label="${t('mk.watchToggleAria')}">${ICON_STAR}</button>` : ''}
       </div>`;
@@ -239,27 +241,43 @@ export class QuoteList {
       const small = this.el.querySelector(`.wl-row[data-sym="${CSS.escape(full)}"] .wl-sym small`);
       if (small && !this.items.find((i) => i.full === full)?.name) small.textContent = nameFor(full);
     }
-    this.paint(full, next, prev && prev.price !== q.price ? (q.price > prev.price ? 'up' : 'down') : false);
+    this.paint(full, next, prev && q.price != null && prev.price !== q.price ? (q.price > prev.price ? 'up' : 'down') : false);
   }
 
   paint(full, q, flash) {
     const row = this.el.querySelector(`.wl-row[data-sym="${CSS.escape(full)}"]`);
     if (!row) return;
-    const price = row.querySelector('.wl-price');
-    const chg = row.querySelector('.wl-chg');
+    const price = row.querySelector('.wl-pv');
+    const chg = row.querySelector('.wl-cv');
     price.textContent = formatNumber(q.price, q.precision ?? smartDecimals(q.price));
     if (q.change == null || !Number.isFinite(q.change)) {
       chg.textContent = '—';
-      chg.className = 'wl-chg';
+      chg.className = 'wl-cv';
     } else {
       chg.textContent = `${q.change >= 0 ? '+' : ''}${fixed(q.change, 2)}%`;
-      chg.className = `wl-chg ${q.change >= 0 ? 'up' : 'down'}`;
+      chg.className = `wl-cv ${q.change >= 0 ? 'up' : 'down'}`;
     }
+    this.paintExt(row, q);
     if (flash) {
       price.classList.remove('flash-up', 'flash-down');
       void price.offsetWidth; // restart the animation
       price.classList.add(flash === 'up' ? 'flash-up' : 'flash-down');
     }
+  }
+
+  /** The small extended-hours line under the price and the change: a dot in the session's colour, the price, the % from the regular close. */
+  paintExt(row, q) {
+    const xp = row.querySelector('.wl-xp'), xc = row.querySelector('.wl-xc');
+    if (!xp || !xc) return;
+    const x = q.ext;
+    xp.hidden = xc.hidden = !x;
+    if (!x) { row.title = row.dataset.name || ''; return; }
+    const up = x.change >= 0;
+    xp.innerHTML = `<i class="wl-xd" style="background:${SESSION_COLORS[x.session] || 'var(--muted)'}"></i>${esc(formatNumber(x.price, q.precision ?? smartDecimals(x.price)))}`;
+    xc.textContent = `${up ? '+' : ''}${fixed(x.change, 2)}%`;
+    xc.className = `wl-xc ${up ? 'up' : 'down'}`;
+    const label = t(`chart.ext.${x.session === 'night' ? 'overnight' : x.session}`);
+    row.title = `${row.dataset.name || ''}${row.dataset.name ? '\n' : ''}${label}: ${formatNumber(x.price, q.precision ?? smartDecimals(x.price))} (${up ? '+' : ''}${fixed(x.change, 2)}%)`;
   }
 
   lastPrice(full) { return this.quotes.get(full)?.price; }

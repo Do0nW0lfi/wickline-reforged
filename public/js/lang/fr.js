@@ -95,6 +95,7 @@ export default {
   'hook.testOk': 'Livrée.',
   'hook.testFail': 'Non livrée : {error}',
   'hook.note': 'Chaque alerte déclenchée est aussi envoyée en JSON à cette adresse (un POST), par exemple à service/wickline-alerts.py, qui les conserve dans une base SQLite. Nécessite l’app de bureau ou npm start. Le jeton est envoyé en « Authorization: Bearer … ».',
+  'ext.tint': 'Colorer la pré-ouverture, l’après-clôture et la nuit dans le graphique (actions US, avec Ext activé)',
   'app.hdr.extTip': 'Séances étendues : les échanges en pré-ouverture, après clôture et de nuit forment les bougies intraday des actions (l’historique de nuit demande une clé Alpaca)',
   'app.hdr.log': 'Log',
   'app.hdr.logTip': 'Échelle de prix logarithmique',

@@ -1,6 +1,7 @@
 // Custom canvas pieces drawn through the chart library's plugin interface.
 
 import { t } from './i18n.js';
+import { SESSION_COLORS, SESSION_ALPHA, sessionRuns } from './ext-hours.js';
 
 const DAY = 86400;
 
@@ -192,5 +193,47 @@ export class Countdown {
     const last = this.view.lastBar;
     const c = last && this.series ? this.series.priceToCoordinate(this.view.mainValueAt(this.view.bars.length - 1)) : null;
     return c == null ? -100 : c + 17;
+  }
+}
+
+
+/**
+ * Tints the background behind pre-market, after-hours and overnight bars of a US stock, one colour each
+ * (ext-hours.js), under the candles. getState() → { on, bars } (on: false draws nothing).
+ */
+export class SessionBands {
+  constructor(getState) {
+    this.getState = getState;
+    this.chart = null;
+    this._request = null;
+    this._views = [{ zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.draw(t) }) }];
+  }
+
+  attached({ chart, requestUpdate }) { this.chart = chart; this._request = requestUpdate; }
+  detached() { this.chart = null; this._request = null; }
+  updateAllViews() {}
+  paneViews() { return this._views; }
+  refresh() { this._request?.(); }
+
+  draw(target) {
+    const st = this.getState();
+    if (!st?.on || !st.bars?.length || !this.chart) return;
+    const ts = this.chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const runs = sessionRuns(st.bars, Math.floor(range.from) - 1, Math.ceil(range.to) + 1);
+    if (!runs.length) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      for (const run of runs) {
+        const a = ts.logicalToCoordinate(run.from), b = ts.logicalToCoordinate(run.to);
+        if (a == null || b == null) continue;
+        const next = ts.logicalToCoordinate(run.to + 1);
+        const step = next != null ? next - b : (ts.logicalToCoordinate(run.from + 1) ?? a + 8) - a; // one bar's width
+        ctx.globalAlpha = SESSION_ALPHA[run.session];
+        ctx.fillStyle = SESSION_COLORS[run.session];
+        ctx.fillRect(a - step / 2, 0, b - a + step, mediaSize.height);
+      }
+      ctx.globalAlpha = 1;
+    });
   }
 }

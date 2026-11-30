@@ -17,7 +17,8 @@ import { hasTemplates } from './draw-templates.js';
 import { closeTemplateMenu, openTemplateMenu, redrawTemplateMenu, refreshTemplateMenu, templateMenuId } from './template-menu.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
-import { BandFill, Countdown, TradeLines } from './primitives.js';
+import { BandFill, Countdown, SessionBands, TradeLines } from './primitives.js';
+import { sessionTint } from './ext-hours-setting.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
@@ -54,6 +55,8 @@ export const currentThemeName = () => currentTheme;
 
 /** The watermark settings changed: every chart shows them. */
 export function refreshWatermarks() { for (const v of VIEWS) v.updateWatermark(); }
+/** The session colours were switched on or off (Settings): redraw every chart. */
+export function refreshSessionBands() { for (const v of VIEWS) v.sessionBands.refresh(); }
 
 function chartOptions(themeName) {
   const t = THEMES[themeName];
@@ -399,6 +402,11 @@ export class ChartView {
       theme: { bg: THEMES[currentTheme].bg, text: THEMES[currentTheme].strong },
     });
     this.countdown = new Countdown(this, { up: CANDLES.up, down: CANDLES.down });
+    // Pre-market / after-hours / overnight tint: only US stocks, intraday up to hourly bars (longer ones mix sessions), with Ext on.
+    this.sessionBands = new SessionBands(() => ({
+      on: sessionTint() && !!this.feed?.ext && this.axisTz === 'America/New_York' && !this.axisDaily && this.tf.sec <= 3600,
+      bars: this.bars,
+    }));
 
     VIEWS.add(this);
     this.bindEvents();
@@ -825,6 +833,7 @@ export class ChartView {
     }
     this.main.attachPrimitive(this.drawings);
     this.main.attachPrimitive(this.countdown);
+    this.main.attachPrimitive(this.sessionBands);
     c.panes()[0]?.setPreserveEmptyPane(true);
     this.applyScaleMode();
     this.applyAlertLines();
@@ -1792,6 +1801,7 @@ export class ChartView {
     for (const e of this.compareEntries.values()) this.renderCompare(e);
     this.seriesLen = this.bars.length;
     this.drawings.setBars(this.bars);
+    this.sessionBands.refresh();
     this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily } });
     if (resetView && this.bars.length) this.resetView();
     this.updateLegend(this.lastCrosshair);

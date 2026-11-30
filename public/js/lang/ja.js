@@ -95,6 +95,7 @@ export default {
   'hook.testOk': '送信しました。',
   'hook.testFail': '送信できません: {error}',
   'hook.note': '発動したアラートは、JSON としてこのアドレスにも送信されます（POST）。例: service/wickline-alerts.py（SQLite データベースに保存）。デスクトップアプリまたは npm start が必要です。トークンは「Authorization: Bearer …」で送られます。',
+  'ext.tint': 'プレ・アフター・夜間をチャートで色分け（米国株、Ext オン時）',
   'app.hdr.extTip': '時間外取引：プレ・アフター・夜間の取引を株式の日中足に反映（夜間の履歴にはAlpacaキーが必要）',
   'app.hdr.log': '対数',
   'app.hdr.logTip': '対数スケール',

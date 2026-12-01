@@ -1,0 +1,8 @@
+#!/bin/sh
+# Example script for wickline-alerts.py: it is run when an alert triggers, as
+#   on-alert.sh  TICKER  "CONDITION LEVEL"  PRICE        e.g.   on-alert.sh NVDA "up 190.5" 190.62
+# CONDITION is cross, up or down. More details are in the environment: WICKLINE_ALERT_ID, WICKLINE_SYMBOL (YAHOO:NVDA),
+# WICKLINE_TICKER, WICKLINE_CONDITION, WICKLINE_LEVEL, WICKLINE_PRICE, WICKLINE_MESSAGE, WICKLINE_FIRED_AT (unix ms),
+# WICKLINE_SOURCE (service | wickline). What it prints ends up in the database (alert_events.output).
+# This one only writes a line to a log file; replace it with what should happen.
+echo "$(date '+%F %T') $1 $2 price $3" >> "${WICKLINE_ALERTS_LOG:-/tmp/wickline-alerts.log}"

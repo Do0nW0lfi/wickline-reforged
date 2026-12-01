@@ -172,7 +172,7 @@ A free, open-source charting platform.
 - **Level lines on demand:** hold **Shift** while placing or dragging a trend line, ray, extended line, arrow or channel and it snaps to exactly 0°.
 - **Price alerts:** crossing, crossing up or crossing down. You get a sound, an on-screen message and an optional desktop notification. Create them from a horizontal line with one click.
 - **Extended hours in colour:** with **Ext** on, pre-market, after-hours and overnight bars of US stocks get their own background colour in the chart (amber, purple, blue; switch off in Settings). In the watchlist, a US stock's last pre-market / after-hours / overnight price and its % change from the regular close sit in small type under the normal price and %, with a dot in the same colour; the normal price stays at the regular session's last price. The extended-hours price comes from the live stream and from a poll every minute of Yahoo's 5-minute chart (pre-market and after-hours; overnight only from the live stream).
-- **Alert webhook:** in Settings, *Alert webhook* sends every triggered alert as JSON (a POST, with an optional bearer token) to an address of yours; failed deliveries are retried. `service/wickline-alerts.py` is a small Linux service that receives them and keeps them in a SQLite database. See [Alert receiver](#alert-receiver).
+- **Alert service:** in Settings, *Alert service* sends all your alerts (their conditions) to a small service of your own, `service/wickline-alerts.py` on a Linux machine. It watches the prices itself, also while Wickline is closed, and runs a script of yours when an alert triggers. See [Alert service](#alert-service).
 
 **Everything else**
 - Watchlist with live prices: drag symbols into any order, and group them into your own sections (add one with the button next to +, double-click its name to rename it, click it to collapse it). Keep several watchlists: the menu above the list switches between them, and the buttons next to it add, rename and delete one (up to 50). Each list has its own symbols and sections. A watchlist saved by an earlier version becomes the first list. Drag the dividers in the column header (Symbol | Last | Chg%) to set the column widths, and the panel's left edge to make the whole panel wider or narrower; double-click a divider or the edge to reset. The widths are saved, and apply to Markets as well. The panel can be made very narrow (down to 170 px): the columns then shrink together and the texts are cut off with “…”. Under each ticker the watchlist shows the name of the instrument (company, index or fund name; the coin's name for crypto, or the pair such as “WIF / USDT”), not the data source. Names that came with a quote are remembered, so the list shows them right away next time. **Flags:** hover a row and click the small flag next to the ticker to flag it in one of six colors (red, orange, yellow, green, blue, purple) or remove the flag; flagged rows get a colored stripe. A symbol has one flag in all watchlists.
@@ -526,21 +526,23 @@ Web app (public/, plain static files), in the window or any browser:
 
 Charts are rendered with [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/), an open-source (Apache-2.0) charting library.
 
-### Alert receiver
+### Alert service
 
-`service/wickline-alerts.py` listens on a port and stores every alert Wickline sends in a SQLite file. It needs only Python 3.8+ (no packages).
+`service/wickline-alerts.py` keeps watching your alerts when Wickline isn't running. Wickline sends it the whole alert list (symbol, condition, level) whenever it changes; the service fetches the prices itself and, when one crosses an alert's level, **runs a script of yours**. It needs only Python 3.8+ (no packages).
 
 ```
-python3 service/wickline-alerts.py --host 0.0.0.0 --port 8787 --db /var/lib/wickline-alerts/alerts.db --token SECRET
+python3 service/wickline-alerts.py --host 0.0.0.0 --port 8787 --db /var/lib/wickline-alerts/alerts.db \
+        --script /usr/local/bin/on-alert.sh --token SECRET
 ```
 
-Then, in Wickline: Settings → *Alert webhook* → `http://<that computer>:8787/alerts` and the token → *Send test alert*. This needs the desktop app or `npm start` (the server sends the alerts, the page can't). Only alerts that trigger while Wickline is open are sent.
+Then, in Wickline: Settings → *Alert service* → `http://<that computer>:8787/alerts` and the token → *Test connection*. This needs the desktop app or `npm start` (the server sends the list, the page can't).
 
-- `POST /alerts` stores an alert; the same alert twice is stored once. `GET /alerts?limit=100&symbol=NVDA&since=<unix ms>&before=<id>` reads them (newest first); `GET /health`.
-- Without `--token` anyone who can reach the port can read and add alerts: bind to `127.0.0.1` (the default) or set a token. The service also reads `WICKLINE_ALERTS_HOST`, `_PORT`, `_DB` and `_TOKEN`.
-- The table is `alerts` (`received_at`, `symbol`, `ticker`, `condition`, `price`, `trigger_price`, `triggered_at`, `message`, `text`, `raw` JSON …): `sqlite3 alerts.db "select datetime(triggered_at/1000,'unixepoch'), ticker, condition, price, trigger_price from alerts order by id desc limit 20"`.
-- `service/wickline-alerts.service` is a systemd unit (the steps are in its first lines).
-- The webhook address and token are kept with the other settings (also in the settings file, if you use one).
+- **The script** is run as `SCRIPT TICKER "CONDITION LEVEL" PRICE`, for example `on-alert.sh NVDA "up 190.5" 190.62` (CONDITION is `cross`, `up` or `down`; PRICE is the price that triggered it). The environment has the rest: `WICKLINE_ALERT_ID`, `_SYMBOL` (`YAHOO:NVDA`), `_TICKER`, `_CONDITION`, `_LEVEL`, `_PRICE`, `_MESSAGE`, `_FIRED_AT` (unix ms), `_SOURCE`. It runs without a shell, with a time limit (`--script-timeout`, 60 s); its output and exit code are kept in the database. `service/on-alert.sh.example` is a starting point.
+- **Prices** come from Yahoo (stocks and ETFs, pre-market and after-hours included, delayed as Yahoo has it) and from Binance, Binance Futures, Bybit and OKX (spot and perpetuals), every 20 seconds (`--interval`). An alert on another source is kept but marked `no price source`. The rule is the one Wickline uses: *up* triggers when the price goes from below the level to the level or above, *down* the other way, *cross* both; the first price seen only sets the starting point, so an alert never triggers on the price it was made at.
+- **Who triggers:** whoever sees the crossing first. When the service sees it, it runs the script and tells Wickline the next time Wickline syncs (the alert is then marked triggered there, with the usual sound and notification). When Wickline sees it first, it tells the service, which runs the script (if that was in the last 10 minutes). Re-arming an alert in Wickline re-arms it in the service; deleting it stops the watching (the service keeps the row for 30 days).
+- **Reading it:** `GET /alerts` (the alerts and their state, `?all=1` with removed ones), `GET /events?limit=100` (every trigger, what the script printed, its exit code or error), `GET /health`. Or the SQLite file directly: `sqlite3 alerts.db "select datetime(fired_at/1000,'unixepoch'), ticker, condition, level, price, exit_code from alert_events order by id desc limit 20"`. The tables are `alert_rules` and `alert_events`; the older `alerts` table of the first version, if there is one, is no longer used.
+- Without `--token` anyone who can reach the port can read and change the alerts, and so make the script run: bind to `127.0.0.1` (the default) or set a token. Only Wickline's alert list can start the script, never a value from the network as a command: it is passed as arguments, not through a shell.
+- `service/wickline-alerts.service` is a systemd unit (the steps are in its first lines). The address and token are kept with the other settings (also in the settings file, if you use one).
 
 ## Settings in a file
 

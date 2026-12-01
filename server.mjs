@@ -27,7 +27,7 @@ import { offsetAt, tzOffset } from './lib/tz.mjs';
 import { sessionOfTime } from './public/js/ext-hours.js';
 import { History } from './lib/history.mjs';
 import { overnightBars, mergeOvernight } from './lib/overnight.mjs';
-import { cleanHookUrl, cleanAlert, deliver } from './lib/alert-hook.mjs';
+import { cleanHookUrl, cleanAlerts, syncAlerts, checkService } from './lib/alert-hook.mjs';
 import { SETTINGS_LIMIT, cleanSettings, readSettings, resolveSettingsPath, writeSettings } from './lib/settings-file.mjs';
 import { monthOf } from './lib/history-store.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
@@ -553,21 +553,22 @@ async function handleSettings(req, res) {
 }
 
 /**
- * A triggered alert for the user's webhook (lib/alert-hook.mjs): the page sends { url, token, alert } and this
- * server delivers it, in the background with retries. Only Wickline's own page may use it (same check as the history).
+ * The link to the user's alert service (lib/alert-hook.mjs): the page sends { url, token, alerts } and this server PUTs
+ * the list there, answering with what the service says (which alerts it saw trigger); { url, token, test: true } only
+ * asks the service whether it is there. Only Wickline's own page may use it (same check as the history).
  */
 async function handleAlertHook(req, res) {
   if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
   try {
     const body = await readJson(req);
-    const url = cleanHookUrl(body.url), alert = cleanAlert(body.alert);
-    if (!url || !alert) return sendPrivate(res, 400, { error: 'Needs an http(s) url and an alert' });
+    const url = cleanHookUrl(body.url);
+    if (!url) return sendPrivate(res, 400, { error: 'Needs an http(s) url' });
     const token = typeof body.token === 'string' ? body.token.trim().slice(0, 500) : '';
-    if (body.test) return sendPrivate(res, 200, await deliver(url, token, alert, { delays: [] })); // the Settings "Test" button: answer now
-    deliver(url, token, alert).then((r) => { if (!r.ok) console.warn(`Alert webhook: not delivered to ${url} (${r.error})`); });
-    return sendPrivate(res, 202, { queued: true });
+    if (body.test) return sendPrivate(res, 200, await checkService(url, token));
+    if (!Array.isArray(body.alerts)) return sendPrivate(res, 400, { error: 'Needs the alerts' });
+    return sendPrivate(res, 200, await syncAlerts(url, token, cleanAlerts(body.alerts)));
   } catch (e) {
-    return sendPrivate(res, e.status || 500, { error: e.status ? e.message : 'Could not send the alert' });
+    return sendPrivate(res, e.status || 500, { error: e.status ? e.message : 'Could not reach the alert service' });
   }
 }
 

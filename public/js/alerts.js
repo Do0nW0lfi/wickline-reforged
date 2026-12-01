@@ -51,6 +51,19 @@ export class AlertManager {
     this.save();
   }
 
+  /** Alerts the alert service saw trigger while Wickline wasn't looking: [{ id, firedAt, price }]. */
+  applyFired(list) {
+    let any = false;
+    for (const f of list) {
+      const a = this.items.find((x) => x.id === f.id);
+      if (!a || !a.active) continue;
+      Object.assign(a, { active: false, triggeredAt: f.firedAt, triggerPrice: f.price ?? a.price });
+      any = true;
+      this.onTrigger?.(a);
+    }
+    if (any) this.save();
+  }
+
   clearTriggered() { this.items = this.items.filter((a) => a.active); this.save(); }
 
   save() {

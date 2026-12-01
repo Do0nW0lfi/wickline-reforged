@@ -1,18 +1,22 @@
-# systemd unit for the Wickline alert receiver.
+# systemd unit for the Wickline alert service.
 #   sudo useradd --system --home /var/lib/wickline-alerts --create-home --shell /usr/sbin/nologin wickline-alerts
 #   sudo install -m 755 wickline-alerts.py /usr/local/bin/wickline-alerts.py
+#   sudo install -m 755 on-alert.sh.example /usr/local/bin/wickline-on-alert.sh     (then edit it: this is what runs on an alert)
 #   sudo install -m 644 wickline-alerts.service /etc/systemd/system/
-#   sudo systemctl edit wickline-alerts   (to set the token, see Environment= below) 
+#   sudo systemctl edit wickline-alerts          (to set the token, see Environment= below)
 #   sudo systemctl enable --now wickline-alerts
+# Logs: journalctl -u wickline-alerts -f
 [Unit]
-Description=Wickline alert receiver (SQLite)
-After=network.target
+Description=Wickline alert service (watches price alerts, runs a script)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 User=wickline-alerts
 Environment=WICKLINE_ALERTS_HOST=0.0.0.0
 Environment=WICKLINE_ALERTS_PORT=8787
 Environment=WICKLINE_ALERTS_DB=/var/lib/wickline-alerts/alerts.db
+Environment=WICKLINE_ALERTS_SCRIPT=/usr/local/bin/wickline-on-alert.sh
 # Environment=WICKLINE_ALERTS_TOKEN=change-me
 ExecStart=/usr/bin/python3 /usr/local/bin/wickline-alerts.py
 Restart=on-failure
@@ -22,6 +26,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/wickline-alerts
+# The script runs as this user, inside these limits: loosen them (ProtectSystem, ReadWritePaths, ...) if it has to write elsewhere.
 
 [Install]
 WantedBy=multi-user.target

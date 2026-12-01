@@ -1,51 +1,93 @@
 #!/usr/bin/env python3
-"""Wickline alert receiver: a small HTTP service that keeps every alert Wickline sends in a SQLite database.
+"""Wickline alert service: watches Wickline's price alerts on its own and runs a script when one triggers.
 
-  python3 wickline-alerts.py --port 8787 --db /var/lib/wickline-alerts/alerts.db --token SECRET
+  python3 wickline-alerts.py --port 8787 --db /var/lib/wickline-alerts/alerts.db \
+      --script /usr/local/bin/on-alert.sh --token SECRET
 
-Wickline (Settings -> Alert webhook) POSTs each triggered alert as JSON to  http://HOST:PORT/alerts.
-  POST /alerts            store an alert (a JSON object, or a list of them)
-  GET  /alerts            read them back, newest first: ?limit=100&symbol=NVDA&since=<unix ms>&before=<id>
-  GET  /health            {"ok": true, "alerts": <count>}
-With --token (or WICKLINE_ALERTS_TOKEN) every request needs the header  Authorization: Bearer SECRET.
+Wickline (Settings -> Alert service) sends its whole alert list to  PUT http://HOST:PORT/alerts  whenever it changes.
+From then on this service fetches the prices itself (Yahoo for stocks, Binance / Bybit / OKX for crypto), also
+while Wickline is closed. When a price crosses an alert's level, the script runs:
+
+    SCRIPT  TICKER  "CONDITION LEVEL"  PRICE            e.g.   on-alert.sh  NVDA  "up 190.5"  190.62
+
+CONDITION is cross, up or down. The details are also in the environment: WICKLINE_ALERT_ID, _SYMBOL (YAHOO:NVDA),
+_TICKER, _CONDITION, _LEVEL, _PRICE, _MESSAGE, _FIRED_AT (unix ms), _SOURCE (service | wickline).
+The next time Wickline syncs, it is told which alerts fired and marks them triggered.
+
+  PUT  /alerts            Wickline's alert list: {"alerts":[{id, symbol, condition, price, message, active, ...}]}
+  GET  /alerts            the alerts the service knows, with state    (?all=1 also the removed ones)
+  GET  /events            the triggers and what the script did        (?limit=100&before=<id>)
+  GET  /health            {"ok": true, "alerts": n, "watching": n, "last_poll": <unix ms>, ...}
+With --token (or WICKLINE_ALERTS_TOKEN) every request needs  Authorization: Bearer SECRET.
 Only the Python standard library is used (3.8 or newer).
 """
 import argparse
 import hmac
 import json
 import os
+import re
 import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
 
-MAX_BODY = 64 * 1024
+MAX_BODY = 512 * 1024
+MAX_ALERTS = 1000
 LIST_MAX = 1000
+CONDITIONS = ("cross", "up", "down")
+SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,12}:[A-Za-z0-9^][A-Za-z0-9.^=_/\-]{0,39}$")
+LATE_FIRE_MS = 10 * 60 * 1000   # a trigger Wickline reports is run through the script if it is this recent
+KEEP_REMOVED_MS = 30 * 86400 * 1000
+UA = "Mozilla/5.0 (compatible; WicklineAlerts/2)"
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS alerts (
-  id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  received_at  INTEGER NOT NULL,          -- unix ms, when this service got it
-  event        TEXT,                      -- 'triggered'
-  alert_id     TEXT,                      -- Wickline's id of the alert
-  symbol       TEXT,                      -- e.g. YAHOO:NVDA or BINANCE:BTCUSDT
-  ticker       TEXT,                      -- as shown in Wickline, e.g. NVDA
-  condition    TEXT,                      -- cross | up | down
-  price        REAL,                      -- the alert's level
-  trigger_price REAL,                     -- the price that triggered it
-  triggered_at INTEGER,                   -- unix ms, when Wickline saw it trigger
-  message      TEXT,
-  text         TEXT,                      -- the sentence Wickline showed
-  source_ip    TEXT,
-  raw          TEXT NOT NULL              -- the whole JSON as received
+CREATE TABLE IF NOT EXISTS alert_rules (
+  id          TEXT PRIMARY KEY,           -- Wickline's id of the alert
+  symbol      TEXT NOT NULL,              -- SOURCE:TICKER, e.g. YAHOO:NVDA, BINANCE:BTCUSDT
+  ticker      TEXT NOT NULL,              -- NVDA
+  condition   TEXT NOT NULL,              -- cross | up | down
+  level       REAL NOT NULL,              -- the price the alert waits for
+  message     TEXT,
+  active      INTEGER NOT NULL,           -- 1: watching
+  created     INTEGER,                    -- unix ms, when Wickline made the alert
+  last_price  REAL,                       -- the last price seen (a crossing needs the one before)
+  last_seen   INTEGER,                    -- unix ms
+  fired_at    INTEGER,                    -- unix ms, set when it triggered
+  fired_price REAL,
+  acked       INTEGER NOT NULL DEFAULT 0, -- 1: Wickline knows it triggered
+  status      TEXT,                       -- why it isn't being watched, if so
+  removed_at  INTEGER,                    -- unix ms: gone from Wickline (kept a while)
+  updated_at  INTEGER NOT NULL
 );
--- Wickline retries a failed delivery: the same alert firing twice is stored once.
-CREATE UNIQUE INDEX IF NOT EXISTS alerts_once ON alerts (alert_id, triggered_at) WHERE alert_id IS NOT NULL AND triggered_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS alerts_symbol ON alerts (symbol, id);
+CREATE TABLE IF NOT EXISTS alert_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  alert_id    TEXT NOT NULL,
+  symbol      TEXT,
+  ticker      TEXT,
+  condition   TEXT,
+  level       REAL,
+  price       REAL,                       -- the price that triggered it
+  fired_at    INTEGER NOT NULL,           -- unix ms
+  source      TEXT,                       -- service: seen here | wickline: Wickline saw it first
+  script      TEXT,
+  exit_code   INTEGER,
+  output      TEXT,                       -- the end of what the script printed
+  error       TEXT,                       -- script missing, timed out, ...
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS alert_events_alert ON alert_events (alert_id, id);
 """
+
+
+def now_ms():
+    return int(time.time() * 1000)
 
 
 def connect(path):
@@ -56,8 +98,7 @@ def connect(path):
 
 
 def init_db(path):
-    d = os.path.dirname(os.path.abspath(path))
-    os.makedirs(d, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     db = connect(path)
     db.executescript(SCHEMA)
     db.commit()
@@ -65,6 +106,8 @@ def init_db(path):
 
 
 def num(v):
+    if isinstance(v, bool) or v is None:
+        return None
     try:
         f = float(v)
         return f if f == f and abs(f) != float("inf") else None
@@ -72,85 +115,432 @@ def num(v):
         return None
 
 
-def text(v, limit=500):
+def txt(v, limit=500):
     return None if v is None else str(v)[:limit]
 
 
-def store(path, alert, ip):
-    """Insert one alert dict. Returns True if it was new, False if it was a repeat."""
-    ts = num(alert.get("triggeredAt"))
-    row = (
-        int(time.time() * 1000),
-        text(alert.get("event"), 40),
-        text(alert.get("id"), 100),
-        text(alert.get("symbol"), 100),
-        text(alert.get("ticker"), 100),
-        text(alert.get("condition"), 20),
-        num(alert.get("price")),
-        num(alert.get("triggerPrice")),
-        None if ts is None else int(ts),
-        text(alert.get("message")),
-        text(alert.get("text")),
-        ip,
-        json.dumps(alert, ensure_ascii=False, separators=(",", ":"))[:MAX_BODY],
-    )
-    db = connect(path)
-    try:
-        cur = db.execute(
-            "INSERT OR IGNORE INTO alerts (received_at, event, alert_id, symbol, ticker, condition, price,"
-            " trigger_price, triggered_at, message, text, source_ip, raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            row,
-        )
-        db.commit()
-        return cur.rowcount == 1
-    finally:
-        db.close()
+def fmt_num(x):
+    """A price for the script: no exponent, no trailing zeros."""
+    s = ("%.10f" % x).rstrip("0").rstrip(".")
+    return s or "0"
 
 
-def query(path, params):
-    where, args = [], []
-    if params.get("symbol"):
-        where.append("(symbol = ? OR ticker = ?)")
-        args += [params["symbol"][0]] * 2
-    if params.get("since"):
-        since = num(params["since"][0])
-        if since is not None:
-            where.append("received_at >= ?")
-            args.append(int(since))
-    if params.get("before"):
-        before = num(params["before"][0])
-        if before is not None:
-            where.append("id < ?")
-            args.append(int(before))
-    limit = num((params.get("limit") or ["100"])[0])
-    limit = max(1, min(LIST_MAX, int(limit if limit is not None else 100)))
-    sql = "SELECT * FROM alerts" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?"
-    db = connect(path)
+# ---------------------------------------------------------------------------
+# Prices
+# ---------------------------------------------------------------------------
+
+class SourceError(Exception):
+    def __init__(self, msg, retry_after=None):
+        Exception.__init__(self, msg)
+        self.retry_after = retry_after
+
+
+def http_json(url, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
     try:
-        rows = [dict(r) for r in db.execute(sql, args + [limit]).fetchall()]
-    finally:
-        db.close()
-    for r in rows:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        wait = None
         try:
-            r["raw"] = json.loads(r["raw"])
-        except ValueError:
+            wait = float(e.headers.get("Retry-After"))
+        except (TypeError, ValueError):
             pass
-    return rows
+        raise SourceError("HTTP %d from %s" % (e.code, urllib.parse.urlsplit(url).netloc), wait if e.code in (418, 429) else None)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise SourceError("%s: %s" % (urllib.parse.urlsplit(url).netloc, getattr(e, "reason", e)))
 
 
-def count(path):
-    db = connect(path)
-    try:
-        return db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
-    finally:
-        db.close()
+def first_ok(urls):
+    err = None
+    for u in urls:
+        try:
+            return http_json(u)
+        except SourceError as e:
+            err = e
+            if e.retry_after:
+                break
+    raise err
 
 
-def make_handler(db_path, token):
+def yahoo_price(ticker):
+    """The newest price of a US-or-other stock: the last 1-minute bar (pre-market and after-hours included)."""
+    path = "/v8/finance/chart/%s?interval=1m&range=1d&includePrePost=true" % urllib.parse.quote(ticker, safe="")
+    body = first_ok(["https://query1.finance.yahoo.com" + path, "https://query2.finance.yahoo.com" + path])
+    res = ((body.get("chart") or {}).get("result") or [None])[0]
+    if not res:
+        raise SourceError("Yahoo has no data for %s" % ticker)
+    close = (((res.get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
+    for v in reversed(close):
+        if num(v) is not None:
+            return float(v)
+    price = num((res.get("meta") or {}).get("regularMarketPrice"))
+    if price is None:
+        raise SourceError("Yahoo has no price for %s" % ticker)
+    return price
+
+
+def fetch_yahoo(tickers):
+    out, errors = {}, []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {t: pool.submit(yahoo_price, t) for t in tickers}
+        for t, f in futures.items():
+            try:
+                out[t] = f.result()
+            except SourceError as e:
+                errors.append(str(e))
+    if errors and not out:
+        raise SourceError("; ".join(errors[:2]))
+    return out
+
+
+def fetch_binance(tickers, futures):
+    if futures:
+        body = first_ok(["https://fapi.binance.com/fapi/v1/ticker/price"])
+    else:
+        q = urllib.parse.quote(json.dumps(sorted(tickers), separators=(",", ":")))
+        body = first_ok(["https://data-api.binance.vision/api/v3/ticker/price?symbols=" + q,
+                         "https://api.binance.com/api/v3/ticker/price?symbols=" + q])
+    return {r["symbol"]: float(r["price"]) for r in body if isinstance(r, dict) and r.get("symbol") in tickers and num(r.get("price")) is not None}
+
+
+def fetch_bybit(tickers, futures):
+    cat = "linear" if futures else "spot"
+    body = first_ok(["https://api.bybit.com/v5/market/tickers?category=" + cat, "https://api.bytick.com/v5/market/tickers?category=" + cat])
+    rows = ((body.get("result") or {}).get("list")) or []
+    return {r["symbol"]: float(r["lastPrice"]) for r in rows if r.get("symbol") in tickers and num(r.get("lastPrice")) is not None}
+
+
+def fetch_okx(tickers, futures):
+    body = first_ok(["https://www.okx.com/api/v5/market/tickers?instType=" + ("SWAP" if futures else "SPOT")])
+    out = {}
+    for r in body.get("data") or []:
+        t = re.sub(r"-SWAP$", "", r.get("instId", ""))
+        if t in tickers and num(r.get("last")) is not None:
+            out[t] = float(r["last"])
+    return out
+
+
+# source id (the part before the colon in Wickline's symbols) -> fetch(tickers) -> {ticker: price}
+SOURCES = {
+    "YAHOO": fetch_yahoo,
+    "BINANCE": lambda t: fetch_binance(t, False),
+    "BINANCEF": lambda t: fetch_binance(t, True),
+    "BYBIT": lambda t: fetch_bybit(t, False),
+    "BYBITF": lambda t: fetch_bybit(t, True),
+    "OKX": lambda t: fetch_okx(t, False),
+    "OKXF": lambda t: fetch_okx(t, True),
+}
+
+
+def split_symbol(symbol):
+    src, _, ticker = symbol.partition(":")
+    if src.endswith("F") and ticker.endswith(".P"):  # perpetuals are shown as BTCUSDT.P in Wickline
+        ticker = ticker[:-2]
+    return src, ticker
+
+
+def read_fake_prices(path):
+    """--fake-prices FILE: {"YAHOO:NVDA": 123.4, ...}, read at every poll. For trying the service out and for the tests."""
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return {k: float(v) for k, v in data.items() if num(v) is not None}
+
+
+# ---------------------------------------------------------------------------
+# The alert list from Wickline
+# ---------------------------------------------------------------------------
+
+def clean_item(a):
+    """One alert of Wickline's list as the service stores it, or (None, why) if it can't be watched."""
+    if not isinstance(a, dict):
+        return None, "not an object"
+    aid = txt(a.get("id"), 100)
+    symbol = txt(a.get("symbol"), 100)
+    cond = a.get("condition")
+    level = num(a.get("price"))
+    if not aid or not symbol or cond not in CONDITIONS or level is None:
+        return None, "needs id, symbol, condition and price"
+    if not SYMBOL_RE.match(symbol):
+        return None, "odd symbol"
+    ts = num(a.get("triggeredAt"))
+    created = num(a.get("created"))
+    return {
+        "id": aid, "symbol": symbol, "ticker": split_symbol(symbol)[1], "condition": cond, "level": level,
+        "message": txt(a.get("message")), "active": 1 if a.get("active") else 0,
+        "created": None if created is None else int(created),
+        "triggered_at": None if ts is None else int(ts), "trigger_price": num(a.get("triggerPrice")),
+    }, None
+
+
+def status_of(item):
+    src = split_symbol(item["symbol"])[0]
+    return None if src in SOURCES else "no price source for %s" % src
+
+
+class Service:
+    def __init__(self, db_path, script=None, script_timeout=60, fake_prices=None):
+        self.db_path = db_path
+        self.script = script
+        self.script_timeout = script_timeout
+        self.fake_prices = fake_prices
+        self.lock = threading.Lock()      # one writer at a time: syncs and the monitor
+        self.runs = threading.Semaphore(4)
+        self.pending = []                 # script threads, for a clean shutdown and for the tests
+        self.last_poll = None
+        self.last_error = None
+        self.backoff = {}                 # source -> unix seconds until which it is left alone
+
+    # --- Wickline's list ---------------------------------------------------
+
+    def sync(self, items):
+        """Wickline's whole alert list. Returns {stored, skipped, fired}: fired = alerts that triggered here that Wickline hasn't marked yet."""
+        clean, skipped = [], []
+        for a in items:
+            c, why = clean_item(a)
+            if c:
+                clean.append(c)
+            else:
+                skipped.append({"id": txt(a.get("id"), 100) if isinstance(a, dict) else None, "why": why})
+        late_fire = []
+        t = now_ms()
+        with self.lock:
+            db = connect(self.db_path)
+            try:
+                known = {r["id"]: r for r in db.execute("SELECT * FROM alert_rules")}
+                seen = set()
+                for c in clean:
+                    seen.add(c["id"])
+                    row = known.get(c["id"])
+                    status = status_of(c)
+                    if row is None:
+                        db.execute(
+                            "INSERT INTO alert_rules (id, symbol, ticker, condition, level, message, active, created, status, updated_at)"
+                            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (c["id"], c["symbol"], c["ticker"], c["condition"], c["level"], c["message"], c["active"], c["created"], status, t))
+                        row = db.execute("SELECT * FROM alert_rules WHERE id=?", (c["id"],)).fetchone()
+                    else:
+                        changed = (row["symbol"], row["condition"], row["level"]) != (c["symbol"], c["condition"], c["level"])
+                        db.execute(
+                            "UPDATE alert_rules SET symbol=?, ticker=?, condition=?, level=?, message=?, created=?, status=?, removed_at=NULL, updated_at=? WHERE id=?",
+                            (c["symbol"], c["ticker"], c["condition"], c["level"], c["message"], c["created"], status, t, c["id"]))
+                        if changed:  # a different alert under the same id: start over
+                            db.execute("UPDATE alert_rules SET fired_at=NULL, fired_price=NULL, acked=0, last_price=NULL WHERE id=?", (c["id"],))
+                            row = db.execute("SELECT * FROM alert_rules WHERE id=?", (c["id"],)).fetchone()
+                    if c["active"]:
+                        if row["fired_at"] is not None and row["acked"]:
+                            # Wickline knew it had triggered and has re-armed it
+                            db.execute("UPDATE alert_rules SET active=1, fired_at=NULL, fired_price=NULL, acked=0, last_price=NULL WHERE id=?", (c["id"],))
+                        elif row["fired_at"] is None:
+                            db.execute("UPDATE alert_rules SET active=1 WHERE id=?", (c["id"],))
+                    else:
+                        if row["fired_at"] is not None:
+                            db.execute("UPDATE alert_rules SET active=0, acked=1 WHERE id=?", (c["id"],))
+                        elif c["triggered_at"] is not None:
+                            # Wickline saw it trigger first: record it, and run the script if that was just now
+                            price = c["trigger_price"] if c["trigger_price"] is not None else row["last_price"]
+                            db.execute("UPDATE alert_rules SET active=0, acked=1, fired_at=?, fired_price=? WHERE id=?", (c["triggered_at"], price, c["id"]))
+                            recent = t - c["triggered_at"] <= LATE_FIRE_MS
+                            late_fire.append((dict(row), c["triggered_at"], price, recent))
+                        else:
+                            db.execute("UPDATE alert_rules SET active=0 WHERE id=?", (c["id"],))
+                # alerts Wickline no longer has: stop watching (the row stays a while)
+                for rid, row in known.items():
+                    if rid not in seen and row["removed_at"] is None:
+                        db.execute("UPDATE alert_rules SET active=0, removed_at=?, updated_at=? WHERE id=?", (t, t, rid))
+                db.execute("DELETE FROM alert_rules WHERE removed_at IS NOT NULL AND removed_at < ?", (t - KEEP_REMOVED_MS,))
+                fired = [
+                    {"id": r["id"], "firedAt": r["fired_at"], "price": r["fired_price"]}
+                    for r in db.execute("SELECT id, fired_at, fired_price FROM alert_rules WHERE fired_at IS NOT NULL AND acked=0 AND removed_at IS NULL")
+                    if r["id"] in seen
+                ]
+                db.commit()
+            finally:
+                db.close()
+        for row, fired_at, price, recent in late_fire:
+            self.record_trigger(row, fired_at, price, "wickline", run=recent)
+        return {"stored": len(clean), "skipped": skipped, "fired": fired}
+
+    # --- watching -----------------------------------------------------------
+
+    def poll(self):
+        """One round: fetch the prices of the alerts being watched and fire the ones that crossed."""
+        db = connect(self.db_path)
+        try:
+            rules = [dict(r) for r in db.execute(
+                "SELECT * FROM alert_rules WHERE active=1 AND fired_at IS NULL AND removed_at IS NULL AND status IS NULL")]
+        finally:
+            db.close()
+        self.last_poll = now_ms()
+        if not rules:
+            return
+        prices = self.fetch_prices(rules)
+        t = now_ms()
+        for r in rules:
+            price = prices.get(r["symbol"])
+            if price is None:
+                continue
+            prev = r["last_price"]
+            fire = False
+            if prev is not None and prev != price:
+                up = prev < r["level"] <= price
+                down = prev > r["level"] >= price
+                fire = (r["condition"] == "cross" and (up or down)) or (r["condition"] == "up" and up) or (r["condition"] == "down" and down)
+            with self.lock:
+                db = connect(self.db_path)
+                try:
+                    cur = db.execute(
+                        "UPDATE alert_rules SET last_price=?, last_seen=? WHERE id=? AND active=1 AND fired_at IS NULL AND removed_at IS NULL",
+                        (price, t, r["id"]))
+                    if fire and cur.rowcount == 1:
+                        db.execute("UPDATE alert_rules SET active=0, fired_at=?, fired_price=?, acked=0 WHERE id=?", (t, price, r["id"]))
+                    db.commit()
+                    fire = fire and cur.rowcount == 1
+                finally:
+                    db.close()
+            if fire:
+                self.record_trigger(r, t, price, "service", run=True)
+
+    def fetch_prices(self, rules):
+        """{symbol: price} for the rules' symbols; a source that fails is skipped this round."""
+        if self.fake_prices is not None:
+            try:
+                fake = read_fake_prices(self.fake_prices)
+            except (OSError, ValueError) as e:
+                self.last_error = "fake prices: %s" % e
+                return {}
+            return {r["symbol"]: fake[r["symbol"]] for r in rules if r["symbol"] in fake}
+        by_source = {}
+        for r in rules:
+            src, ticker = split_symbol(r["symbol"])
+            by_source.setdefault(src, {})[ticker] = r["symbol"]
+        out = {}
+        for src, tickers in by_source.items():
+            if time.time() < self.backoff.get(src, 0):
+                continue
+            try:
+                got = SOURCES[src](set(tickers))
+                for ticker, price in got.items():
+                    out[tickers[ticker]] = price
+                self.last_error = None
+            except SourceError as e:
+                self.last_error = "%s: %s" % (src, e)
+                sys.stderr.write("price source %s\n" % self.last_error)
+                if e.retry_after:
+                    self.backoff[src] = time.time() + max(30.0, e.retry_after)
+            except Exception as e:  # a surprise from one source mustn't stop the others
+                self.last_error = "%s: %s" % (src, e)
+                sys.stderr.write("price source %s\n" % self.last_error)
+        return out
+
+    # --- the script ---------------------------------------------------------
+
+    def record_trigger(self, rule, fired_at, price, source, run):
+        db_row = (rule["id"], rule["symbol"], rule["ticker"], rule["condition"], rule["level"], price, fired_at, source, self.script)
+        with self.lock:
+            db = connect(self.db_path)
+            try:
+                cur = db.execute(
+                    "INSERT INTO alert_events (alert_id, symbol, ticker, condition, level, price, fired_at, source, script) VALUES (?,?,?,?,?,?,?,?,?)", db_row)
+                event_id = cur.lastrowid
+                db.commit()
+            finally:
+                db.close()
+        sys.stderr.write("ALERT %s %s %s %s at %s (%s)\n" % (rule["symbol"], rule["condition"], fmt_num(rule["level"]), "->" if run else "(not run)", fmt_num(price) if price is not None else "?", source))
+        if not run:
+            self.finish_event(event_id, None, None, "too long ago to run the script")
+            return
+        if not self.script:
+            self.finish_event(event_id, None, None, "no script configured (--script)")
+            return
+        th = threading.Thread(target=self.run_script, args=(event_id, rule, fired_at, price, source), daemon=True)
+        self.pending = [p for p in self.pending if p.is_alive()] + [th]
+        th.start()
+
+    def run_script(self, event_id, rule, fired_at, price, source):
+        price_s = fmt_num(price) if price is not None else ""
+        args = [self.script, rule["ticker"], "%s %s" % (rule["condition"], fmt_num(rule["level"])), price_s]
+        env = dict(os.environ)
+        env.update({
+            "WICKLINE_ALERT_ID": rule["id"], "WICKLINE_SYMBOL": rule["symbol"], "WICKLINE_TICKER": rule["ticker"],
+            "WICKLINE_CONDITION": rule["condition"], "WICKLINE_LEVEL": fmt_num(rule["level"]), "WICKLINE_PRICE": price_s,
+            "WICKLINE_MESSAGE": rule["message"] or "", "WICKLINE_FIRED_AT": str(fired_at), "WICKLINE_SOURCE": source,
+        })
+        code = out = err = None
+        with self.runs:
+            try:
+                p = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   timeout=self.script_timeout, cwd=os.path.dirname(os.path.abspath(self.script)) or None)
+                code = p.returncode
+                out = p.stdout.decode("utf-8", "replace")[-2000:]
+                if code != 0:
+                    err = "script exited with %d" % code
+            except subprocess.TimeoutExpired as e:
+                out = (e.stdout or b"").decode("utf-8", "replace")[-2000:]
+                err = "script timed out after %ds" % self.script_timeout
+            except OSError as e:
+                err = "could not run the script: %s" % e
+        if err:
+            sys.stderr.write("script for %s: %s\n" % (rule["symbol"], err))
+        self.finish_event(event_id, code, out, err)
+
+    def finish_event(self, event_id, code, out, err):
+        with self.lock:
+            db = connect(self.db_path)
+            try:
+                db.execute("UPDATE alert_events SET exit_code=?, output=?, error=?, finished_at=? WHERE id=?", (code, out, err, now_ms(), event_id))
+                db.commit()
+            finally:
+                db.close()
+
+    def monitor(self, interval, stop):
+        while not stop.is_set():
+            try:
+                self.poll()
+            except Exception as e:  # keep watching whatever happens
+                self.last_error = str(e)
+                sys.stderr.write("poll failed: %s\n" % e)
+            stop.wait(interval)
+
+    # --- reading --------------------------------------------------------------
+
+    def rules(self, all_=False):
+        db = connect(self.db_path)
+        try:
+            rows = [dict(r) for r in db.execute("SELECT * FROM alert_rules" + ("" if all_ else " WHERE removed_at IS NULL") + " ORDER BY created DESC, id")]
+        finally:
+            db.close()
+        return rows
+
+    def events(self, limit, before=None):
+        db = connect(self.db_path)
+        try:
+            rows = [dict(r) for r in db.execute(
+                "SELECT * FROM alert_events" + (" WHERE id < ?" if before else "") + " ORDER BY id DESC LIMIT ?",
+                ([before] if before else []) + [limit])]
+        finally:
+            db.close()
+        return rows
+
+    def health(self):
+        db = connect(self.db_path)
+        try:
+            total = db.execute("SELECT COUNT(*) FROM alert_rules WHERE removed_at IS NULL").fetchone()[0]
+            watching = db.execute("SELECT COUNT(*) FROM alert_rules WHERE active=1 AND fired_at IS NULL AND removed_at IS NULL AND status IS NULL").fetchone()[0]
+        finally:
+            db.close()
+        return {"ok": True, "alerts": total, "watching": watching, "last_poll": self.last_poll, "last_error": self.last_error, "script": self.script}
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+
+def make_handler(svc, token):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "WicklineAlerts/1"
+        server_version = "WicklineAlerts/2"
 
-        def log_message(self, fmt, *args):  # one line per request, to stderr (journald)
+        def log_message(self, fmt, *args):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
         def reply(self, status, body):
@@ -169,19 +559,23 @@ def make_handler(db_path, token):
             return hmac.compare_digest(got.encode(), ("Bearer " + token).encode())
 
         def do_GET(self):
-            url = urlparse(self.path)
+            url = urllib.parse.urlparse(self.path)
+            q = urllib.parse.parse_qs(url.query)
+            if url.path not in ("/health", "/alerts", "/events"):
+                return self.reply(404, {"error": "not found"})
+            if not self.authorized():
+                return self.reply(401, {"error": "unauthorized"})
             if url.path == "/health":
-                if not self.authorized():
-                    return self.reply(401, {"error": "unauthorized"})
-                return self.reply(200, {"ok": True, "alerts": count(db_path)})
+                return self.reply(200, svc.health())
             if url.path == "/alerts":
-                if not self.authorized():
-                    return self.reply(401, {"error": "unauthorized"})
-                return self.reply(200, query(db_path, parse_qs(url.query)))
-            self.reply(404, {"error": "not found"})
+                return self.reply(200, svc.rules(all_=bool(q.get("all"))))
+            limit = num((q.get("limit") or ["100"])[0])
+            limit = max(1, min(LIST_MAX, int(limit if limit is not None else 100)))
+            before = num((q.get("before") or [None])[0])
+            return self.reply(200, svc.events(limit, None if before is None else int(before)))
 
-        def do_POST(self):
-            if urlparse(self.path).path != "/alerts":
+        def do_PUT(self):
+            if urllib.parse.urlparse(self.path).path != "/alerts":
                 return self.reply(404, {"error": "not found"})
             if not self.authorized():
                 return self.reply(401, {"error": "unauthorized"})
@@ -195,36 +589,47 @@ def make_handler(db_path, token):
                 body = json.loads(self.rfile.read(size).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 return self.reply(400, {"error": "body is not JSON"})
-            items = body if isinstance(body, list) else [body]
-            if not items or not all(isinstance(a, dict) for a in items) or len(items) > 100:
-                return self.reply(400, {"error": "send a JSON object (or a list of up to 100)"})
-            ip = self.client_address[0]
+            items = body.get("alerts") if isinstance(body, dict) else None
+            if not isinstance(items, list) or len(items) > MAX_ALERTS:
+                return self.reply(400, {"error": "send {\"alerts\": [...]} with up to %d alerts" % MAX_ALERTS})
             try:
-                added = sum(1 for a in items if store(db_path, a, ip))
+                res = svc.sync(items)
             except sqlite3.Error as e:
                 sys.stderr.write("database error: %s\n" % e)
                 return self.reply(500, {"error": "database error"})
-            self.reply(200, {"ok": True, "stored": added, "repeats": len(items) - added})
+            self.reply(200, dict(res, ok=True))
 
     return Handler
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Keeps the alerts Wickline sends in a SQLite database.")
-    p.add_argument("--host", default=os.environ.get("WICKLINE_ALERTS_HOST", "127.0.0.1"), help="address to listen on (default 127.0.0.1; 0.0.0.0 for the whole network)")
-    p.add_argument("--port", type=int, default=int(os.environ.get("WICKLINE_ALERTS_PORT", "8787")), help="port (default 8787)")
-    p.add_argument("--db", default=os.environ.get("WICKLINE_ALERTS_DB", "alerts.db"), help="SQLite file (default ./alerts.db)")
-    p.add_argument("--token", default=os.environ.get("WICKLINE_ALERTS_TOKEN", ""), help="shared secret Wickline sends as 'Authorization: Bearer ...' (recommended when not on localhost)")
+    p = argparse.ArgumentParser(description="Watches Wickline's price alerts and runs a script when one triggers.")
+    env = os.environ.get
+    p.add_argument("--host", default=env("WICKLINE_ALERTS_HOST", "127.0.0.1"), help="address to listen on (default 127.0.0.1; 0.0.0.0 for the whole network)")
+    p.add_argument("--port", type=int, default=int(env("WICKLINE_ALERTS_PORT", "8787")), help="port (default 8787)")
+    p.add_argument("--db", default=env("WICKLINE_ALERTS_DB", "alerts.db"), help="SQLite file (default ./alerts.db)")
+    p.add_argument("--token", default=env("WICKLINE_ALERTS_TOKEN", ""), help="shared secret Wickline sends as 'Authorization: Bearer ...'")
+    p.add_argument("--script", default=env("WICKLINE_ALERTS_SCRIPT", ""), help="the script to run when an alert triggers: SCRIPT TICKER \"CONDITION LEVEL\" PRICE")
+    p.add_argument("--script-timeout", type=int, default=int(env("WICKLINE_ALERTS_SCRIPT_TIMEOUT", "60")), help="seconds before a script is stopped (default 60)")
+    p.add_argument("--interval", type=float, default=float(env("WICKLINE_ALERTS_INTERVAL", "20")), help="seconds between price checks (default 20)")
+    p.add_argument("--fake-prices", default=env("WICKLINE_ALERTS_FAKE_PRICES", ""), help="a JSON file {\"YAHOO:NVDA\": 123.4} to take the prices from instead of the internet (to try things out)")
     a = p.parse_args(argv)
 
+    script = os.path.abspath(a.script) if a.script else None
     init_db(a.db)
-    server = ThreadingHTTPServer((a.host, a.port), make_handler(a.db, a.token))
+    svc = Service(a.db, script=script, script_timeout=a.script_timeout, fake_prices=a.fake_prices or None)
+    server = ThreadingHTTPServer((a.host, a.port), make_handler(svc, a.token))
     server.daemon_threads = True
     port = server.server_address[1]
-    sys.stderr.write("Wickline alert receiver on http://%s:%d/alerts, database %s%s\n" % (a.host, port, os.path.abspath(a.db), "" if a.token else " (no token: anyone who can reach the port can read and add alerts)"))
+    sys.stderr.write("Wickline alert service on http://%s:%d/alerts, database %s, script %s, price check every %gs%s\n" % (
+        a.host, port, os.path.abspath(a.db), script or "(none: set --script)", a.interval,
+        "" if a.token else " (no token: anyone who can reach the port can read and change the alerts)"))
+    if script and not os.access(script, os.X_OK):
+        sys.stderr.write("warning: %s is not an executable file\n" % script)
     sys.stderr.flush()
 
     stop = threading.Event()
+    threading.Thread(target=svc.monitor, args=(a.interval, stop), daemon=True).start()
 
     def quit_(*_):
         stop.set()
@@ -234,6 +639,8 @@ def main(argv=None):
     signal.signal(signal.SIGINT, quit_)
     server.serve_forever()
     server.server_close()
+    for th in list(svc.pending):
+        th.join(timeout=svc.script_timeout)
 
 
 if __name__ == "__main__":

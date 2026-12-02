@@ -10,7 +10,8 @@ New features:
 - Time axis in market place's or local timezone
 - Volume profile drawing tool
 - Watermark for canvas
-- linux alert server with db storage
+- Extended market times, overnight prices
+- Linux alert server with db storage
 
 __
 

@@ -531,18 +531,20 @@ Charts are rendered with [TradingView Lightweight Charts™](https://www.trading
 `service/wickline-alerts.py` keeps watching your alerts when Wickline isn't running. Wickline sends it the whole alert list (symbol, condition, level) whenever it changes; the service fetches the prices itself and, when one crosses an alert's level, **runs a script of yours**. It needs only Python 3.8+ (no packages).
 
 ```
-python3 service/wickline-alerts.py --host 0.0.0.0 --port 8787 --db /var/lib/wickline-alerts/alerts.db \
-        --script /usr/local/bin/on-alert.sh --token SECRET
+cp service/wickline-alerts.conf.example wickline-alerts.conf     # edit: port, token, script ...
+chmod 600 wickline-alerts.conf
+python3 service/wickline-alerts.py --config wickline-alerts.conf
 ```
 
 Then, in Wickline: Settings → *Alert service* → `http://<that computer>:8787/alerts` and the token → *Test connection*. This needs the desktop app or `npm start` (the server sends the list, the page can't).
 
+- **Settings** are read from a configuration file, `key = value` per line (`host`, `port`, `db`, `token`, `script`, `script_timeout`, `interval`); `#` or `;` at the start of a line is a comment, an optional `[service]` heading and quotes around values are fine. The file is `--config FILE` (or `WICKLINE_ALERTS_CONFIG`), else `./wickline-alerts.conf`, else `/etc/wickline-alerts.conf`. Relative paths in it are relative to the file. A command line option (`--port 9000`) or an environment variable (`WICKLINE_ALERTS_PORT=9000`) overrides the file. An unknown setting or a wrong value stops the start with a message (exit code 2). Keep a file with a token `chmod 600`; the service warns if others can read it. Restart the service after a change. `service/wickline-alerts.conf.example` explains every setting.
 - **The script** is run as `SCRIPT TICKER "CONDITION LEVEL" PRICE`, for example `on-alert.sh NVDA "up 190.5" 190.62` (CONDITION is `cross`, `up` or `down`; PRICE is the price that triggered it). The environment has the rest: `WICKLINE_ALERT_ID`, `_SYMBOL` (`YAHOO:NVDA`), `_TICKER`, `_CONDITION`, `_LEVEL`, `_PRICE`, `_MESSAGE`, `_FIRED_AT` (unix ms), `_SOURCE`. It runs without a shell, with a time limit (`--script-timeout`, 60 s); its output and exit code are kept in the database. `service/on-alert.sh.example` is a starting point.
 - **Prices** come from Yahoo (stocks and ETFs, pre-market and after-hours included, delayed as Yahoo has it) and from Binance, Binance Futures, Bybit and OKX (spot and perpetuals), every 20 seconds (`--interval`). An alert on another source is kept but marked `no price source`. The rule is the one Wickline uses: *up* triggers when the price goes from below the level to the level or above, *down* the other way, *cross* both; the first price seen only sets the starting point, so an alert never triggers on the price it was made at.
 - **Who triggers:** whoever sees the crossing first. When the service sees it, it runs the script and tells Wickline the next time Wickline syncs (the alert is then marked triggered there, with the usual sound and notification). When Wickline sees it first, it tells the service, which runs the script (if that was in the last 10 minutes). Re-arming an alert in Wickline re-arms it in the service; deleting it stops the watching (the service keeps the row for 30 days).
 - **Reading it:** `GET /alerts` (the alerts and their state, `?all=1` with removed ones), `GET /events?limit=100` (every trigger, what the script printed, its exit code or error), `GET /health`. Or the SQLite file directly: `sqlite3 alerts.db "select datetime(fired_at/1000,'unixepoch'), ticker, condition, level, price, exit_code from alert_events order by id desc limit 20"`. The tables are `alert_rules` and `alert_events`; the older `alerts` table of the first version, if there is one, is no longer used.
 - Without `--token` anyone who can reach the port can read and change the alerts, and so make the script run: bind to `127.0.0.1` (the default) or set a token. Only Wickline's alert list can start the script, never a value from the network as a command: it is passed as arguments, not through a shell.
-- `service/wickline-alerts.service` is a systemd unit (the steps are in its first lines). The address and token are kept with the other settings (also in the settings file, if you use one).
+- `service/wickline-alerts.service` is a systemd unit (the steps are in its first lines); it reads `/etc/wickline-alerts.conf`.
 
 ## Settings in a file
 

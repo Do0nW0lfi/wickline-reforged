@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Wickline alert service: watches Wickline's price alerts on its own and runs a script when one triggers.
 
-  python3 wickline-alerts.py --port 8787 --db /var/lib/wickline-alerts/alerts.db \
-      --script /usr/local/bin/on-alert.sh --token SECRET
+  python3 wickline-alerts.py --config /etc/wickline-alerts.conf
+
+The settings (port, script, token, ...) are read from a configuration file, see wickline-alerts.conf.example. Without
+--config the file ./wickline-alerts.conf or /etc/wickline-alerts.conf is used if there is one. Every setting can also be
+given as a command line option (--port 8787, ...) or an environment variable (WICKLINE_ALERTS_PORT, ...); the order is
+command line, then environment, then the file, then the built-in default.
 
 Wickline (Settings -> Alert service) sends its whole alert list to  PUT http://HOST:PORT/alerts  whenever it changes.
 From then on this service fetches the prices itself (Yahoo for stocks, Binance / Bybit / OKX for crypto), also
@@ -22,6 +26,7 @@ With --token (or WICKLINE_ALERTS_TOKEN) every request needs  Authorization: Bear
 Only the Python standard library is used (3.8 or newer).
 """
 import argparse
+import configparser
 import hmac
 import json
 import os
@@ -602,18 +607,119 @@ def make_handler(svc, token):
     return Handler
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(description="Watches Wickline's price alerts and runs a script when one triggers.")
-    env = os.environ.get
-    p.add_argument("--host", default=env("WICKLINE_ALERTS_HOST", "127.0.0.1"), help="address to listen on (default 127.0.0.1; 0.0.0.0 for the whole network)")
-    p.add_argument("--port", type=int, default=int(env("WICKLINE_ALERTS_PORT", "8787")), help="port (default 8787)")
-    p.add_argument("--db", default=env("WICKLINE_ALERTS_DB", "alerts.db"), help="SQLite file (default ./alerts.db)")
-    p.add_argument("--token", default=env("WICKLINE_ALERTS_TOKEN", ""), help="shared secret Wickline sends as 'Authorization: Bearer ...'")
-    p.add_argument("--script", default=env("WICKLINE_ALERTS_SCRIPT", ""), help="the script to run when an alert triggers: SCRIPT TICKER \"CONDITION LEVEL\" PRICE")
-    p.add_argument("--script-timeout", type=int, default=int(env("WICKLINE_ALERTS_SCRIPT_TIMEOUT", "60")), help="seconds before a script is stopped (default 60)")
-    p.add_argument("--interval", type=float, default=float(env("WICKLINE_ALERTS_INTERVAL", "20")), help="seconds between price checks (default 20)")
-    p.add_argument("--fake-prices", default=env("WICKLINE_ALERTS_FAKE_PRICES", ""), help="a JSON file {\"YAHOO:NVDA\": 123.4} to take the prices from instead of the internet (to try things out)")
+CONFIG_PATHS = ("wickline-alerts.conf", "/etc/wickline-alerts.conf")
+
+# setting -> (type, default, is a path, help). The same names are used in the file (script_timeout), on the command line
+# (--script-timeout) and in the environment (WICKLINE_ALERTS_SCRIPT_TIMEOUT).
+SETTINGS = {
+    "host": (str, "127.0.0.1", False, "address to listen on (default 127.0.0.1; 0.0.0.0 for the whole network)"),
+    "port": (int, 8787, False, "port (default 8787)"),
+    "db": (str, "alerts.db", True, "SQLite file (default alerts.db)"),
+    "token": (str, "", False, "shared secret Wickline sends as 'Authorization: Bearer ...'"),
+    "script": (str, "", True, "the script to run when an alert triggers: SCRIPT TICKER \"CONDITION LEVEL\" PRICE"),
+    "script_timeout": (int, 60, False, "seconds before a script is stopped (default 60)"),
+    "interval": (float, 20.0, False, "seconds between price checks (default 20)"),
+    "fake_prices": (str, "", True, "a JSON file {\"YAHOO:NVDA\": 123.4} to take the prices from instead of the internet (to try things out)"),
+}
+
+
+class ConfigError(Exception):
+    pass
+
+
+def convert(name, raw, where):
+    kind = SETTINGS[name][0]
+    try:
+        v = kind(raw)
+    except (TypeError, ValueError):
+        raise ConfigError("%s: %s must be %s, not %r" % (where, name, "a whole number" if kind is int else "a number" if kind is float else "text", raw))
+    if name == "port" and not 0 <= v <= 65535:
+        raise ConfigError("%s: port must be between 0 and 65535" % where)
+    if name in ("interval", "script_timeout") and v <= 0:
+        raise ConfigError("%s: %s must be more than 0" % (where, name))
+    return v
+
+
+def read_config(path):
+    """The settings of a configuration file as {name: value}. Lines are `name = value`; # or ; start a comment line.
+    An optional [service] heading is allowed. Paths that aren't absolute are taken relative to the file."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise ConfigError("cannot read %s: %s" % (path, e.strerror or e))
+    text = "\n".join(line.strip() for line in text.splitlines())   # indented lines are settings too, not continuations
+    if not re.search(r"^\[", text, re.M):
+        text = "[service]\n" + text
+    cp = configparser.ConfigParser(interpolation=None, delimiters=("=",), comment_prefixes=("#", ";"), inline_comment_prefixes=None)
+    cp.optionxform = lambda k: k.strip().lower().replace("-", "_")
+    try:
+        cp.read_string(text, source=path)
+    except configparser.Error as e:
+        raise ConfigError("%s: %s" % (path, str(e).splitlines()[0]))
+    if cp.sections() != ["service"]:
+        raise ConfigError("%s: the only heading allowed is [service]" % path)
+    out = {}
+    base = os.path.dirname(os.path.abspath(path))
+    for name, raw in cp.items("service"):
+        if name not in SETTINGS:
+            raise ConfigError("%s: unknown setting '%s' (known: %s)" % (path, name, ", ".join(sorted(SETTINGS))))
+        raw = raw.strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+            raw = raw[1:-1]
+        v = convert(name, raw, path)
+        if SETTINGS[name][2] and v and not os.path.isabs(v):
+            v = os.path.join(base, v)
+        out[name] = v
+    return out
+
+
+def find_config(explicit):
+    if explicit:
+        return explicit
+    for p in CONFIG_PATHS:
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def resolve(argv=None, environ=None):
+    """The settings: command line, then environment, then the configuration file, then the defaults.
+    Returns (settings, config file used or None)."""
+    environ = os.environ if environ is None else environ
+    p = argparse.ArgumentParser(description="Watches Wickline's price alerts and runs a script when one triggers. "
+                                            "Settings come from the command line, the environment (WICKLINE_ALERTS_<NAME>) or the configuration file, in this order.")
+    p.add_argument("--config", default=None, help="configuration file (default: ./wickline-alerts.conf or /etc/wickline-alerts.conf, if there is one)")
+    for name, (kind, default, _, text) in SETTINGS.items():
+        p.add_argument("--" + name.replace("_", "-"), default=None, help=text)
     a = p.parse_args(argv)
+    config = find_config(a.config or environ.get("WICKLINE_ALERTS_CONFIG") or None)
+    from_file = read_config(config) if config else {}
+    out = {}
+    for name, (kind, default, is_path, _) in SETTINGS.items():
+        cli = getattr(a, name)
+        env = environ.get("WICKLINE_ALERTS_" + name.upper())
+        if cli is not None:
+            out[name] = convert(name, cli, "--" + name.replace("_", "-"))
+        elif env not in (None, ""):
+            out[name] = convert(name, env, "WICKLINE_ALERTS_" + name.upper())
+        elif name in from_file:
+            out[name] = from_file[name]
+        else:
+            out[name] = default
+    out["token_from_file"] = "token" in from_file and out["token"] == from_file["token"] and bool(out["token"])
+    return out, config
+
+
+def main(argv=None):
+    try:
+        a, config = resolve(argv)
+    except ConfigError as e:
+        sys.stderr.write("wickline-alerts: %s\n" % e)
+        sys.exit(2)
+    a = argparse.Namespace(**a)
+    if config and a.token_from_file and os.name == "posix" and os.stat(config).st_mode & 0o077:
+        sys.stderr.write("warning: %s holds the token and other users can read it: chmod 600 %s\n" % (config, config))
 
     script = os.path.abspath(a.script) if a.script else None
     init_db(a.db)
@@ -621,8 +727,8 @@ def main(argv=None):
     server = ThreadingHTTPServer((a.host, a.port), make_handler(svc, a.token))
     server.daemon_threads = True
     port = server.server_address[1]
-    sys.stderr.write("Wickline alert service on http://%s:%d/alerts, database %s, script %s, price check every %gs%s\n" % (
-        a.host, port, os.path.abspath(a.db), script or "(none: set --script)", a.interval,
+    sys.stderr.write("Wickline alert service on http://%s:%d/alerts, settings from %s, database %s, script %s, price check every %gs%s\n" % (
+        a.host, port, config or "the command line and environment", os.path.abspath(a.db), script or "(none: set script)", a.interval,
         "" if a.token else " (no token: anyone who can reach the port can read and change the alerts)"))
     if script and not os.access(script, os.X_OK):
         sys.stderr.write("warning: %s is not an executable file\n" % script)

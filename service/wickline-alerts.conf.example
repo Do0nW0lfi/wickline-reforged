@@ -1,0 +1,35 @@
+# Settings of the Wickline alert service (wickline-alerts.py).
+#   sudo install -m 600 -o wickline-alerts wickline-alerts.conf.example /etc/wickline-alerts.conf
+# One setting per line: name = value. Lines starting with # or ; are comments (not after a value).
+# Quotes around a value are optional. The heading [service] is optional.
+# A path that isn't absolute is taken relative to this file.
+# Order of precedence: command line (--port 9000) > environment (WICKLINE_ALERTS_PORT) > this file > default.
+# The service reads the file when it starts: restart it after a change (systemctl restart wickline-alerts).
+
+[service]
+
+# Address to listen on. 127.0.0.1 = only this computer (default); 0.0.0.0 = the whole network.
+host = 0.0.0.0
+
+# Port (default 8787). In Wickline: Settings -> Alert service -> http://<this computer>:8787/alerts
+port = 8787
+
+# The SQLite file with the alerts and the trigger log (default alerts.db in the folder the service is started from).
+db = /var/lib/wickline-alerts/alerts.db
+
+# Shared secret: Wickline sends it as "Authorization: Bearer <token>". Enter the same in Wickline.
+# Without a token anyone who can reach the port can read and change the alerts. Keep this file chmod 600.
+token = change-me
+
+# The script that runs when an alert triggers:  SCRIPT TICKER "CONDITION LEVEL" PRICE
+# e.g.  on-alert.sh NVDA "up 190.5" 190.62.  Leave empty to only record the triggers.
+script = /usr/local/bin/wickline-on-alert.sh
+
+# Seconds before a running script is stopped (default 60).
+script_timeout = 60
+
+# Seconds between price checks (default 20).
+interval = 20
+
+# To try things out without the internet: a JSON file {"YAHOO:NVDA": 123.4} the prices are taken from.
+# fake_prices = /tmp/prices.json

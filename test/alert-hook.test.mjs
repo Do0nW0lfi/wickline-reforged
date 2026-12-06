@@ -1,6 +1,6 @@
 // The link to the alert service (lib/alert-hook.mjs). Run: node test/alert-hook.test.mjs
 import assert from 'node:assert/strict';
-import { cleanHookUrl, cleanAlert, cleanAlerts, healthUrl, syncAlerts, checkService } from '../lib/alert-hook.mjs';
+import { cleanHookUrl, cleanAlert, cleanAlerts, cleanIds, healthUrl, syncAlerts, checkService } from '../lib/alert-hook.mjs';
 
 let n = 0;
 const ok = async (name, fn) => { await fn(); n++; console.log(`  ok ${name}`); };
@@ -33,23 +33,30 @@ await ok('cleanAlert keeps known fields with sane types', () => {
   assert.deepEqual(cleanAlerts('nope'), []);
 });
 
-await ok('syncAlerts PUTs the list with the token and reads what fired', async () => {
+await ok('syncAlerts PUTs the alerts and the deleted ids with the token and reads the service\'s list', async () => {
   let seen;
-  const fetchFn = async (u, o) => { seen = [u, o]; return reply(200, { ok: true, stored: 2, fired: [{ id: 'a1', firedAt: 1700000000000, price: 191 }, { id: 5 }, { id: 'a2', firedAt: 'x' }, { id: 'a3', firedAt: 5, price: null }] }); };
-  const r = await syncAlerts('http://h/alerts', 'SECRET', [{ id: 'a1', symbol: 'A:B' }], { fetchFn });
+  const fetchFn = async (u, o) => { seen = [u, o]; return reply(200, { ok: true, stored: 2, alerts: [{ id: 'a1', symbol: 'A:B', condition: 'up', price: 5, active: false, triggeredAt: 1700000000000, triggerPrice: 5.1, rev: 3, evil: 'x' }, { symbol: 'no id' }], deleted: ['d1', 5, '', 'd2'] }); };
+  const r = await syncAlerts('http://h/alerts', 'SECRET', [{ id: 'a1', symbol: 'A:B', rev: 2, changed: true }], ['d9', 7], { fetchFn });
   assert.equal(seen[1].method, 'PUT');
   assert.equal(seen[1].headers.Authorization, 'Bearer SECRET');
-  assert.deepEqual(JSON.parse(seen[1].body), { alerts: [{ id: 'a1', symbol: 'A:B' }] });
-  assert.deepEqual(r, { ok: true, stored: 2, fired: [{ id: 'a1', firedAt: 1700000000000, price: 191 }, { id: 'a3', firedAt: 5, price: null }] });
-  await syncAlerts('http://h/alerts', '', [], { fetchFn: async (u, o) => { seen = [u, o]; return reply(200, {}); } });
+  assert.deepEqual(JSON.parse(seen[1].body), { alerts: [{ id: 'a1', symbol: 'A:B', rev: 2, changed: true }], deleted: ['d9'] });
+  assert.deepEqual(r, { ok: true, stored: 2, alerts: [{ id: 'a1', symbol: 'A:B', condition: 'up', price: 5, active: false, triggeredAt: 1700000000000, triggerPrice: 5.1, rev: 3 }], deleted: ['d1', 'd2'] });
+  await syncAlerts('http://h/alerts', '', [], [], { fetchFn: async (u, o) => { seen = [u, o]; return reply(200, {}); } });
   assert.equal('Authorization' in seen[1].headers, false);
 });
 
+await ok('rev and changed survive the cleaning, odd ones do not', () => {
+  assert.deepEqual(cleanAlert({ id: 'a', symbol: 'A:B', rev: '4', changed: true }), { id: 'a', symbol: 'A:B', active: false, rev: 4, changed: true });
+  assert.deepEqual(cleanAlert({ id: 'a', symbol: 'A:B', rev: -3, changed: 'yes' }), { id: 'a', symbol: 'A:B', active: false, rev: 0 });
+  assert.deepEqual(cleanIds(['a', '', 5, null, 'b'.repeat(101), 'c']), ['a', 'c']);
+  assert.deepEqual(cleanIds('x'), []);
+});
+
 await ok('errors come back as { ok: false, error }', async () => {
-  assert.deepEqual(await syncAlerts('http://h/alerts', 'bad', [], { fetchFn: async () => reply(401, { error: 'unauthorized' }) }), { ok: false, status: 401, error: 'unauthorized' });
-  const down = await syncAlerts('http://h/alerts', '', [], { fetchFn: async () => { throw new Error('ECONNREFUSED'); } });
+  assert.deepEqual(await syncAlerts('http://h/alerts', 'bad', [], [], { fetchFn: async () => reply(401, { error: 'unauthorized' }) }), { ok: false, status: 401, error: 'unauthorized' });
+  const down = await syncAlerts('http://h/alerts', '', [], [], { fetchFn: async () => { throw new Error('ECONNREFUSED'); } });
   assert.equal(down.ok, false); assert.equal(down.error, 'ECONNREFUSED');
-  assert.equal((await syncAlerts('http://h/alerts', '', [], { fetchFn: async () => reply(200, null) })).ok, true);
+  assert.deepEqual(await syncAlerts('http://h/alerts', '', [], [], { fetchFn: async () => reply(200, null) }), { ok: true, stored: 0, alerts: [], deleted: [] });
 });
 
 await ok('checkService asks /health', async () => {

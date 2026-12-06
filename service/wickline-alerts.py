@@ -8,17 +8,20 @@ The settings (port, script, token, ...) are read from a configuration file, see 
 given as a command line option (--port 8787, ...) or an environment variable (WICKLINE_ALERTS_PORT, ...); the order is
 command line, then environment, then the file, then the built-in default.
 
-Wickline (Settings -> Alert service) sends its whole alert list to  PUT http://HOST:PORT/alerts  whenever it changes.
-From then on this service fetches the prices itself (Yahoo for stocks, Binance / Bybit / OKX for crypto), also
+The service's database is the one list of alerts that every Wickline (every PC) shares: Wickline (Settings -> Alert
+service) syncs with  PUT http://HOST:PORT/alerts  whenever it changes an alert, and every minute. It sends the alerts it
+changed and the ones it deleted, and gets the service's whole list back, so an alert made, edited or deleted on one PC
+shows up on the others. From then on this service fetches the prices itself (Yahoo for stocks, Binance / Bybit / OKX for crypto), also
 while Wickline is closed. When a price crosses an alert's level, the script runs:
 
     SCRIPT  TICKER  "CONDITION LEVEL"  PRICE            e.g.   on-alert.sh  NVDA  "up 190.5"  190.62
 
 CONDITION is cross, up or down. The details are also in the environment: WICKLINE_ALERT_ID, _SYMBOL (YAHOO:NVDA),
 _TICKER, _CONDITION, _LEVEL, _PRICE, _MESSAGE, _FIRED_AT (unix ms), _SOURCE (service | wickline).
-The next time Wickline syncs, it is told which alerts fired and marks them triggered.
+The next time Wickline syncs, it gets the alert as triggered.
 
-  PUT  /alerts            Wickline's alert list: {"alerts":[{id, symbol, condition, price, message, active, ...}]}
+  PUT  /alerts            the sync: {"alerts":[{id, symbol, condition, price, message, active, rev, changed, ...}], "deleted":[id, ...]}
+                          answers {"alerts": [the service's list, each with its rev], "deleted": [ids deleted lately], ...}
   GET  /alerts            the alerts the service knows, with state    (?all=1 also the removed ones)
   GET  /events            the triggers and what the script did        (?limit=100&before=<id>)
   GET  /health            {"ok": true, "alerts": n, "watching": n, "last_poll": <unix ms>, ...}
@@ -66,7 +69,8 @@ CREATE TABLE IF NOT EXISTS alert_rules (
   last_seen   INTEGER,                    -- unix ms
   fired_at    INTEGER,                    -- unix ms, set when it triggered
   fired_price REAL,
-  acked       INTEGER NOT NULL DEFAULT 0, -- 1: Wickline knows it triggered
+  acked       INTEGER NOT NULL DEFAULT 0, -- (not used any more)
+  rev         INTEGER NOT NULL DEFAULT 1, -- counts the changes; a client may only change the version it has seen
   status      TEXT,                       -- why it isn't being watched, if so
   removed_at  INTEGER,                    -- unix ms: gone from Wickline (kept a while)
   updated_at  INTEGER NOT NULL
@@ -106,6 +110,8 @@ def init_db(path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     db = connect(path)
     db.executescript(SCHEMA)
+    if "rev" not in {r[1] for r in db.execute("PRAGMA table_info(alert_rules)")}:   # a database from before the sync
+        db.execute("ALTER TABLE alert_rules ADD COLUMN rev INTEGER NOT NULL DEFAULT 1")
     db.commit()
     db.close()
 
@@ -270,11 +276,13 @@ def clean_item(a):
         return None, "odd symbol"
     ts = num(a.get("triggeredAt"))
     created = num(a.get("created"))
+    rev = num(a.get("rev"))
     return {
         "id": aid, "symbol": symbol, "ticker": split_symbol(symbol)[1], "condition": cond, "level": level,
         "message": txt(a.get("message")), "active": 1 if a.get("active") else 0,
         "created": None if created is None else int(created),
         "triggered_at": None if ts is None else int(ts), "trigger_price": num(a.get("triggerPrice")),
+        "rev": 0 if rev is None else int(rev), "changed": a.get("changed") is True,
     }, None
 
 
@@ -298,8 +306,13 @@ class Service:
 
     # --- Wickline's list ---------------------------------------------------
 
-    def sync(self, items):
-        """Wickline's whole alert list. Returns {stored, skipped, fired}: fired = alerts that triggered here that Wickline hasn't marked yet."""
+    def sync(self, items, deleted=()):
+        """One client's sync. The service's list is the truth that every client shares:
+        - an alert the service doesn't know is added;
+        - a client may change an alert only if it says so (changed) and has seen its latest version (rev);
+          otherwise the service's version stands, and the answer tells the client;
+        - deleted ids are deleted for everybody (kept as a mark for a while, so the other clients delete them too).
+        Returns {stored, skipped, alerts, deleted}: the whole list and the lately deleted ids, for the client to adopt."""
         clean, skipped = [], []
         for a in items:
             c, why = clean_item(a)
@@ -313,58 +326,55 @@ class Service:
             db = connect(self.db_path)
             try:
                 known = {r["id"]: r for r in db.execute("SELECT * FROM alert_rules")}
-                seen = set()
+                for did in deleted:
+                    row = known.get(did)
+                    if row is not None and row["removed_at"] is None:
+                        db.execute("UPDATE alert_rules SET active=0, removed_at=?, updated_at=?, rev=rev+1 WHERE id=?", (t, t, did))
+                        known[did] = dict(row, removed_at=t)
                 for c in clean:
-                    seen.add(c["id"])
                     row = known.get(c["id"])
                     status = status_of(c)
                     if row is None:
                         db.execute(
-                            "INSERT INTO alert_rules (id, symbol, ticker, condition, level, message, active, created, status, updated_at)"
-                            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO alert_rules (id, symbol, ticker, condition, level, message, active, created, status, updated_at, rev)"
+                            " VALUES (?,?,?,?,?,?,?,?,?,?,1)",
                             (c["id"], c["symbol"], c["ticker"], c["condition"], c["level"], c["message"], c["active"], c["created"], status, t))
-                        row = db.execute("SELECT * FROM alert_rules WHERE id=?", (c["id"],)).fetchone()
+                    elif row["removed_at"] is not None or not c["changed"] or c["rev"] != row["rev"]:
+                        continue   # deleted, not changed by the client, or the client hasn't seen the latest version: the service's version stands
                     else:
-                        changed = (row["symbol"], row["condition"], row["level"]) != (c["symbol"], c["condition"], c["level"])
+                        moved = (row["symbol"], row["condition"], row["level"]) != (c["symbol"], c["condition"], c["level"])
                         db.execute(
-                            "UPDATE alert_rules SET symbol=?, ticker=?, condition=?, level=?, message=?, created=?, status=?, removed_at=NULL, updated_at=? WHERE id=?",
+                            "UPDATE alert_rules SET symbol=?, ticker=?, condition=?, level=?, message=?, created=?, status=?, updated_at=?, rev=rev+1 WHERE id=?",
                             (c["symbol"], c["ticker"], c["condition"], c["level"], c["message"], c["created"], status, t, c["id"]))
-                        if changed:  # a different alert under the same id: start over
-                            db.execute("UPDATE alert_rules SET fired_at=NULL, fired_price=NULL, acked=0, last_price=NULL WHERE id=?", (c["id"],))
-                            row = db.execute("SELECT * FROM alert_rules WHERE id=?", (c["id"],)).fetchone()
+                        if moved:  # a different alert under the same id: start over
+                            db.execute("UPDATE alert_rules SET fired_at=NULL, fired_price=NULL, last_price=NULL WHERE id=?", (c["id"],))
+                    row = db.execute("SELECT * FROM alert_rules WHERE id=?", (c["id"],)).fetchone()
                     if c["active"]:
-                        if row["fired_at"] is not None and row["acked"]:
-                            # Wickline knew it had triggered and has re-armed it
-                            db.execute("UPDATE alert_rules SET active=1, fired_at=NULL, fired_price=NULL, acked=0, last_price=NULL WHERE id=?", (c["id"],))
-                        elif row["fired_at"] is None:
-                            db.execute("UPDATE alert_rules SET active=1 WHERE id=?", (c["id"],))
-                    else:
                         if row["fired_at"] is not None:
-                            db.execute("UPDATE alert_rules SET active=0, acked=1 WHERE id=?", (c["id"],))
-                        elif c["triggered_at"] is not None:
-                            # Wickline saw it trigger first: record it, and run the script if that was just now
-                            price = c["trigger_price"] if c["trigger_price"] is not None else row["last_price"]
-                            db.execute("UPDATE alert_rules SET active=0, acked=1, fired_at=?, fired_price=? WHERE id=?", (c["triggered_at"], price, c["id"]))
-                            recent = t - c["triggered_at"] <= LATE_FIRE_MS
-                            late_fire.append((dict(row), c["triggered_at"], price, recent))
+                            # armed again in Wickline
+                            db.execute("UPDATE alert_rules SET active=1, fired_at=NULL, fired_price=NULL, last_price=NULL WHERE id=?", (c["id"],))
                         else:
-                            db.execute("UPDATE alert_rules SET active=0 WHERE id=?", (c["id"],))
-                # alerts Wickline no longer has: stop watching (the row stays a while)
-                for rid, row in known.items():
-                    if rid not in seen and row["removed_at"] is None:
-                        db.execute("UPDATE alert_rules SET active=0, removed_at=?, updated_at=? WHERE id=?", (t, t, rid))
+                            db.execute("UPDATE alert_rules SET active=1 WHERE id=?", (c["id"],))
+                    elif row["fired_at"] is None and c["triggered_at"] is not None:
+                        # Wickline saw it trigger first: record it, and run the script if that was just now
+                        price = c["trigger_price"] if c["trigger_price"] is not None else row["last_price"]
+                        db.execute("UPDATE alert_rules SET active=0, fired_at=?, fired_price=? WHERE id=?", (c["triggered_at"], price, c["id"]))
+                        recent = t - c["triggered_at"] <= LATE_FIRE_MS
+                        late_fire.append((dict(row), c["triggered_at"], price, recent))
+                    else:
+                        db.execute("UPDATE alert_rules SET active=0 WHERE id=?", (c["id"],))
                 db.execute("DELETE FROM alert_rules WHERE removed_at IS NOT NULL AND removed_at < ?", (t - KEEP_REMOVED_MS,))
-                fired = [
-                    {"id": r["id"], "firedAt": r["fired_at"], "price": r["fired_price"]}
-                    for r in db.execute("SELECT id, fired_at, fired_price FROM alert_rules WHERE fired_at IS NOT NULL AND acked=0 AND removed_at IS NULL")
-                    if r["id"] in seen
-                ]
+                alerts = [
+                    {"id": r["id"], "symbol": r["symbol"], "condition": r["condition"], "price": r["level"], "message": r["message"] or "",
+                     "active": bool(r["active"]), "created": r["created"], "triggeredAt": r["fired_at"], "triggerPrice": r["fired_price"], "rev": r["rev"]}
+                    for r in db.execute("SELECT * FROM alert_rules WHERE removed_at IS NULL ORDER BY created DESC, id")]
+                gone = [r["id"] for r in db.execute("SELECT id FROM alert_rules WHERE removed_at IS NOT NULL")]
                 db.commit()
             finally:
                 db.close()
         for row, fired_at, price, recent in late_fire:
             self.record_trigger(row, fired_at, price, "wickline", run=recent)
-        return {"stored": len(clean), "skipped": skipped, "fired": fired}
+        return {"stored": len(clean), "skipped": skipped, "alerts": alerts, "deleted": gone}
 
     # --- watching -----------------------------------------------------------
 
@@ -398,7 +408,7 @@ class Service:
                         "UPDATE alert_rules SET last_price=?, last_seen=? WHERE id=? AND active=1 AND fired_at IS NULL AND removed_at IS NULL",
                         (price, t, r["id"]))
                     if fire and cur.rowcount == 1:
-                        db.execute("UPDATE alert_rules SET active=0, fired_at=?, fired_price=?, acked=0 WHERE id=?", (t, price, r["id"]))
+                        db.execute("UPDATE alert_rules SET active=0, fired_at=?, fired_price=?, rev=rev+1 WHERE id=?", (t, price, r["id"]))
                     db.commit()
                     fire = fire and cur.rowcount == 1
                 finally:
@@ -597,8 +607,11 @@ def make_handler(svc, token):
             items = body.get("alerts") if isinstance(body, dict) else None
             if not isinstance(items, list) or len(items) > MAX_ALERTS:
                 return self.reply(400, {"error": "send {\"alerts\": [...]} with up to %d alerts" % MAX_ALERTS})
+            gone = body.get("deleted", [])
+            if not isinstance(gone, list) or len(gone) > MAX_ALERTS:
+                return self.reply(400, {"error": "\"deleted\" is a list of up to %d ids" % MAX_ALERTS})
             try:
-                res = svc.sync(items)
+                res = svc.sync(items, [txt(g, 100) for g in gone if isinstance(g, str)])
             except sqlite3.Error as e:
                 sys.stderr.write("database error: %s\n" % e)
                 return self.reply(500, {"error": "database error"})

@@ -94,7 +94,7 @@ export default {
   'hook.needServer': 'デスクトップアプリまたは npm start が必要です。',
   'hook.testOk': '接続しました。サービスは {n} 件のアラートを監視中です。',
   'hook.testFail': '接続できません: {error}',
-  'hook.note': 'Wickline はアラートが変わるたびに、すべてのアラートをこのサービス（service/wickline-alerts.py）に送ります。サービスは Wickline を閉じていても自分で価格を監視し、アラートが発動するとスクリプトを実行します。デスクトップアプリまたは npm start が必要です。トークンは「Authorization: Bearer …」で送られます。',
+  'hook.note': 'Wickline はアラートをこのサービス（service/wickline-alerts.py）と同期します。サービスの一覧はこのサービスを使うすべての PC で共有されるため、ある PC で作成・変更・削除したアラートは他の PC にも反映されます。サービスは Wickline を閉じていても自分で価格を監視し、アラートが発動するとスクリプトを実行します。デスクトップアプリまたは npm start が必要です。トークンは「Authorization: Bearer …」として送信されます。',
   'ext.tint': 'プレ・アフター・夜間をチャートで色分け（米国株、Ext オン時）',
   'app.hdr.extTip': '時間外取引：プレ・アフター・夜間の取引を株式の日中足に反映（夜間の履歴にはAlpacaキーが必要）',
   'app.hdr.log': '対数',

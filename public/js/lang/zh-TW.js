@@ -94,7 +94,7 @@ export default {
   'hook.needServer': '需要桌面應用程式或 npm start。',
   'hook.testOk': '已連線。服務正在監視 {n} 個提醒。',
   'hook.testFail': '無法連線：{error}',
-  'hook.note': '每當提醒變更，Wickline 都會把全部提醒傳送到此服務（service/wickline-alerts.py）。服務會自己監視價格（即使 Wickline 已關閉），並在提醒觸發時執行其腳本。需要桌面應用程式或 npm start。權杖以「Authorization: Bearer …」傳送。',
+  'hook.note': 'Wickline 會把提醒與此服務（service/wickline-alerts.py）同步：服務中的清單由使用它的所有電腦共用，在一台電腦上建立、修改或刪除的提醒會出現在其他電腦上。服務會自己監視價格（即使 Wickline 已關閉），並在提醒觸發時執行其腳本。需要桌面應用程式或 npm start。權杖以「Authorization: Bearer …」傳送。',
   'ext.tint': '在圖表中為盤前、盤後與夜盤著色（美股，開啟 Ext 時）',
   'app.hdr.extTip': '延長交易時段：盤前、盤後與夜盤交易會計入股票的日內K線（夜盤歷史需要 Alpaca 金鑰）',
   'app.hdr.log': '對數',

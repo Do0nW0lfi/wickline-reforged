@@ -94,7 +94,7 @@ export default {
   'hook.needServer': '데스크톱 앱 또는 npm start가 필요합니다.',
   'hook.testOk': '연결되었습니다. 서비스가 알림 {n}개를 감시 중입니다.',
   'hook.testFail': '연결할 수 없음: {error}',
-  'hook.note': 'Wickline은 알림이 바뀔 때마다 모든 알림을 이 서비스(service/wickline-alerts.py)로 보냅니다. 서비스는 Wickline이 닫혀 있어도 직접 가격을 감시하고, 알림이 발동하면 스크립트를 실행합니다. 데스크톱 앱 또는 npm start가 필요합니다. 토큰은 "Authorization: Bearer …"로 전송됩니다.',
+  'hook.note': 'Wickline은 알림을 이 서비스(service/wickline-alerts.py)와 동기화합니다. 서비스의 목록은 이 서비스를 사용하는 모든 PC가 공유하므로, 한 PC에서 만들거나 바꾸거나 삭제한 알림이 다른 PC에도 나타납니다. 서비스는 Wickline이 닫혀 있어도 직접 가격을 감시하고, 알림이 발동하면 스크립트를 실행합니다. 데스크톱 앱 또는 npm start가 필요합니다. 토큰은 "Authorization: Bearer …"로 전송됩니다.',
   'ext.tint': '프리마켓·애프터마켓·야간을 차트에 색으로 구분 (미국 주식, Ext 켜짐)',
   'app.hdr.extTip': '시간외 거래: 프리마켓·애프터마켓·야간 체결을 주식 분봉 캔들에 반영 (야간 이력은 Alpaca 키 필요)',
   'app.hdr.log': '로그',

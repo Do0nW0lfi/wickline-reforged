@@ -94,7 +94,7 @@ export default {
   'hook.needServer': 'Nécessite l’app de bureau ou npm start.',
   'hook.testOk': 'Connecté. Le service surveille {n} alertes.',
   'hook.testFail': 'Injoignable : {error}',
-  'hook.note': 'Wickline envoie toutes ses alertes à ce service (service/wickline-alerts.py) à chaque modification. Le service surveille ensuite les cours lui-même, même Wickline fermé, et exécute son script quand une alerte se déclenche. Nécessite l’app de bureau ou npm start. Le jeton est envoyé en « Authorization: Bearer … ».',
+  'hook.note': 'Wickline synchronise ses alertes avec ce service (service/wickline-alerts.py) : la liste du service est commune à tous les PC qui l’utilisent, une alerte créée, modifiée ou supprimée sur un PC apparaît donc sur les autres. Le service surveille les cours lui-même, même Wickline fermé, et exécute son script quand une alerte se déclenche. Nécessite l’app de bureau ou npm start. Le jeton est envoyé en « Authorization: Bearer … ».',
   'ext.tint': 'Colorer la pré-ouverture, l’après-clôture et la nuit dans le graphique (actions US, avec Ext activé)',
   'app.hdr.extTip': 'Séances étendues : les échanges en pré-ouverture, après clôture et de nuit forment les bougies intraday des actions (l’historique de nuit demande une clé Alpaca)',
   'app.hdr.log': 'Log',

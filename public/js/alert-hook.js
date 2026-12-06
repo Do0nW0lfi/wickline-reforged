@@ -1,13 +1,13 @@
-// Alert service, from the page's side: Wickline sends its whole alert list to a service of the user's own
-// (service/wickline-alerts.py, address in Settings), which watches the prices itself, also while Wickline is closed,
-// and runs a script when an alert triggers. The server relays it (lib/alert-hook.mjs: the page's CSP and CORS wouldn't
+// Alert service, from the page's side: Wickline syncs its alerts with a service of the user's own
+// (service/wickline-alerts.py, address in Settings). The service's database is the one list every Wickline (every PC)
+// shares; the service also watches the prices itself, also while Wickline is closed, and runs a script when an alert triggers. The server relays it (lib/alert-hook.mjs: the page's CSP and CORS wouldn't
 // allow it), so this needs the app's server: the desktop app or `npm start`.
 
 import { store } from './util.js';
 import { apiUrl, dataMode } from './env.js';
 
 const DELAY = 800;          // after the last change
-const EVERY = 5 * 60000;    // and now and then, so a service that was off catches up
+const EVERY = 60000;        // and every minute, to get what the other PCs did (and so a service that was off catches up)
 
 /** The saved link: { url, token } (url '' = off). */
 export function loadHook() {
@@ -30,20 +30,21 @@ async function post(body) {
   return j;
 }
 
-let timer = null, running = false, again = false, latest = [], onFired = null;
+let timer = null, running = false, again = false, source = null;
 
-/** What to do with alerts the service saw trigger while Wickline wasn't looking: fn([{ id, firedAt, price }]). */
-export const setFiredHandler = (fn) => { onFired = fn; };
+/** The alerts to sync: { payload() → { alerts, deleted }, apply(answer, sent) } (AlertManager.syncPayload / applyRemote). */
+export const setAlertSource = (s) => { source = s; };
 
 async function run() {
   const { url, token } = loadHook();
-  if (!url) return;
+  if (!url || !source) return;
   if (running) { again = true; return; }
   running = true;
   try {
     if ((await dataMode()) !== 'server') return;
-    const r = await post({ url, token, alerts: latest });
-    if (r.ok && r.fired?.length) onFired?.(r.fired);
+    const sent = source.payload();
+    const r = await post({ url, token, alerts: sent.alerts, deleted: sent.deleted });
+    if (r.ok) source.apply(r, sent);
   } catch { /* the service may be off: the next change or the 5-minute round tries again */ } finally {
     running = false;
     if (again) { again = false; schedule(DELAY); }
@@ -55,15 +56,14 @@ function schedule(delay) {
   timer = setTimeout(run, delay);
 }
 
-/** The alert list changed (or the link did): send it soon. Several changes in a row go as one. */
-export function syncAlerts(items, delay = DELAY) {
-  latest = items;
+/** An alert changed (or the link did): sync soon. Several changes in a row go as one. */
+export function syncAlerts(delay = DELAY) {
   if (loadHook().url) schedule(delay);
 }
 
-/** Sends the list now and then, with whatever it is at that time. */
-export function keepSyncing(getItems) {
-  setInterval(() => syncAlerts(getItems(), 0), EVERY);
+/** Syncs now and then. */
+export function keepSyncing() {
+  setInterval(() => syncAlerts(0), EVERY);
 }
 
 /** Settings → Test: does the service answer, and take the token? → { ok, watching?, error? } ('server': no app server here). */

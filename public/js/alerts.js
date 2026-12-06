@@ -15,10 +15,25 @@ const TEXT = {
 /** What an alert waits for, as a sentence: "AAPL crossing up 190.50". */
 export const alertText = (condition, symbol, price) => (TEXT[condition] || TEXT.cross)({ symbol, price });
 
+/**
+ * What of an alert counts as a change for the alert service (the service's list is shared by every PC): an alert is
+ * `changed` while this differs from what it was when it was last synced (alert.sig).
+ */
+export const alertSig = (a) => JSON.stringify([a.symbol, a.condition, Number(a.price), a.message || '', !!a.active, a.triggeredAt ?? null, a.triggerPrice ?? null]);
+
+/** An alert as the service has it, in the shape Wickline stores. */
+const fromService = (r) => {
+  const a = { id: r.id, symbol: r.symbol, condition: r.condition, price: r.price, message: r.message || '', active: !!r.active, created: r.created ?? Date.now(), rev: r.rev };
+  if (r.triggeredAt != null) Object.assign(a, { triggeredAt: r.triggeredAt, triggerPrice: r.triggerPrice ?? r.price });
+  a.sig = alertSig(a);
+  return a;
+};
+
 export class AlertManager {
   /** evaluate: false in pop-out windows, so only the main window fires alerts. */
   constructor({ onTrigger, onChange, evaluate = true }) {
     this.items = store.get('alerts', []);
+    this.deleted = store.get('alertsDeleted', []);   // ids deleted here that the alert service doesn't know yet
     this.onTrigger = onTrigger;
     this.onChange = onChange;
     this.evaluate = evaluate;
@@ -55,7 +70,15 @@ export class AlertManager {
     return a;
   }
 
-  remove(id) { this.items = this.items.filter((a) => a.id !== id); this.save(); }
+  /** Removes alerts (and remembers the ones the alert service knows, so the sync deletes them there and on the other PCs). */
+  drop(keep) {
+    for (const a of this.items) if (!keep(a) && a.rev > 0 && !this.deleted.includes(a.id)) this.deleted.push(a.id);
+    store.set('alertsDeleted', this.deleted);
+    this.items = this.items.filter(keep);
+    this.save();
+  }
+
+  remove(id) { this.drop((a) => a.id !== id); }
 
   rearm(id) {
     const a = this.items.find((x) => x.id === id);
@@ -65,20 +88,65 @@ export class AlertManager {
     this.save();
   }
 
-  /** Alerts the alert service saw trigger while Wickline wasn't looking: [{ id, firedAt, price }]. */
-  applyFired(list) {
-    let any = false;
-    for (const f of list) {
-      const a = this.items.find((x) => x.id === f.id);
-      if (!a || !a.active) continue;
-      Object.assign(a, { active: false, triggeredAt: f.firedAt, triggerPrice: f.price ?? a.price });
-      any = true;
-      this.onTrigger?.(a);
-    }
-    if (any) this.save();
+  /**
+   * What the sync sends to the alert service: the alerts (the ones changed here say `changed`, with the `rev` of the
+   * version they were changed from) and the ids deleted here. `sigs` is for applyRemote and isn't sent.
+   */
+  syncPayload() {
+    this.deleted = store.get('alertsDeleted', []);   // a pop-out window may have deleted one
+    const sigs = new Map();
+    const alerts = this.items.map((a) => {
+      const sig = alertSig(a);
+      sigs.set(a.id, sig);
+      return { id: a.id, symbol: a.symbol, condition: a.condition, price: a.price, message: a.message, active: a.active, created: a.created,
+        triggeredAt: a.triggeredAt, triggerPrice: a.triggerPrice, rev: a.rev || 0, changed: !(a.rev > 0) || sig !== a.sig };
+    });
+    return { alerts, deleted: [...this.deleted], sigs };
   }
 
-  clearTriggered() { this.items = this.items.filter((a) => a.active); this.save(); }
+  /**
+   * The service's answer to a sync: its whole list (with revs) and the ids deleted lately. The service's version of an
+   * alert is taken, except for one changed here while the request was on its way: that one keeps the change and is sent
+   * again. New alerts from the other PCs appear, deleted ones go. An alert that triggered while Wickline was closed
+   * (or on another PC) is shown as triggered, with the usual notice if it was still waiting here.
+   */
+  applyRemote(answer, sent) {
+    this.deleted = store.get('alertsDeleted', []);
+    let any = false;
+    const triggered = [];
+    const sentIds = new Set(sent.deleted);
+    for (const r of answer.alerts) {
+      if (this.deleted.includes(r.id)) continue;   // deleted here meanwhile: the next sync tells the service
+      const a = this.items.find((x) => x.id === r.id);
+      if (!a) { this.items.push(fromService(r)); any = true; continue; }
+      const remote = fromService(r);
+      if (sent.sigs.has(r.id) && alertSig(a) !== sent.sigs.get(r.id)) {   // changed here while the request was on its way
+        Object.assign(a, { rev: remote.rev, sig: remote.sig });
+        any = true;
+        continue;
+      }
+      if (a.rev === remote.rev && a.sig === remote.sig && alertSig(a) === remote.sig) continue;
+      const wasWaiting = a.active;
+      for (const k of ['triggeredAt', 'triggerPrice']) delete a[k];
+      Object.assign(a, remote);
+      any = true;
+      if (wasWaiting && !a.active && a.triggeredAt != null) triggered.push(a);
+    }
+    for (const id of answer.deleted) {
+      if (this.items.some((a) => a.id === id)) { this.items = this.items.filter((a) => a.id !== id); any = true; }
+    }
+    if (sentIds.size) {
+      this.deleted = this.deleted.filter((id) => !sentIds.has(id));
+      store.set('alertsDeleted', this.deleted);
+    }
+    if (any) {
+      this.items.sort((x, y) => (y.created || 0) - (x.created || 0));
+      this.save();
+    }
+    for (const a of triggered) this.onTrigger?.(a);
+  }
+
+  clearTriggered() { this.drop((a) => a.active); }
 
   save() {
     store.set('alerts', this.items);

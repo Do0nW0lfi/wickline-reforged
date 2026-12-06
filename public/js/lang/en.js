@@ -96,7 +96,7 @@ export default {
   'hook.needServer': 'Needs the desktop app or npm start.',
   'hook.testOk': 'Connected. The service is watching {n} alerts.',
   'hook.testFail': 'Not reachable: {error}',
-  'hook.note': 'Wickline sends all its alerts to this service (service/wickline-alerts.py), whenever they change. The service then watches the prices itself, also while Wickline is closed, and runs its script when an alert triggers. Needs the desktop app or npm start. The token is sent as "Authorization: Bearer …".',
+  'hook.note': 'Wickline keeps its alerts in sync with this service (service/wickline-alerts.py): the service\'s list is shared by every PC that uses it, so an alert made, changed or deleted on one PC shows up on the others. The service watches the prices itself, also while Wickline is closed, and runs its script when an alert triggers. Needs the desktop app or npm start. The token is sent as "Authorization: Bearer …".',
   'ext.tint': 'Colour pre-market, after-hours and overnight in the chart (US stocks, with Ext on)',
   'app.hdr.extTip': 'Extended hours: pre-market, after-hours and overnight trades build intraday stock candles (overnight history needs an Alpaca key)',
   'app.hdr.log': 'Log',

@@ -12,7 +12,7 @@ import {
 } from './chart-view.js';
 import { timeAxisMode } from './tz-display.js';
 import { sessionTint, setSessionTint } from './ext-hours-setting.js';
-import { loadHook, saveHook, syncAlerts, keepSyncing, setFiredHandler, testHook } from './alert-hook.js';
+import { loadHook, saveHook, syncAlerts, keepSyncing, setAlertSource, testHook } from './alert-hook.js';
 import { getWatermark, setWatermark, MAX_TEXT as WM_MAX } from './watermark.js';
 import {
   PRESETS, FIELDS, palette, presetId, isCustomized, currentMode, applyAppearance, onAppearanceChange,
@@ -733,7 +733,7 @@ $('#set-hook-test').addEventListener('click', async () => {
   out.textContent = '…';
   const r = await testHook(url, $('#set-hook-token').value.trim());
   out.textContent = r.ok ? t('hook.testOk', { n: r.watching ?? 0 }) : r.error === 'server' ? t('hook.needServer') : t('hook.testFail', { error: r.error });
-  if (r.ok) syncAlerts(alerts.items, 0);
+  if (r.ok) syncAlerts(0);
 });
 $('#settings-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -743,7 +743,7 @@ $('#settings-form').addEventListener('submit', async (e) => {
   settings.set('apiBase', $('#set-api').value.trim());
   setLang($('#set-lang').value || null); // '' = follow the system
   saveHook({ url: $('#set-hook-url').value, token: $('#set-hook-token').value });
-  syncAlerts(alerts.items, 0);
+  syncAlerts(0);
   store.set('timeAxis', $('#set-timeaxis').value === 'local' ? 'local' : 'exchange');
   settingsModal.hidden = true;
   location.reload(); // simplest way to reconnect every chart with the new sources
@@ -1448,12 +1448,13 @@ const alerts = new AlertManager({
   onChange: (items) => {
     for (const v of views) v.setAlerts(items);
     renderAlerts(items);
-    if (!POPOUT) syncAlerts(items); // to the alert service, if one is set (Settings)
+    if (!POPOUT) syncAlerts(); // with the alert service, if one is set (Settings)
   },
 });
 if (!POPOUT) {
-  setFiredHandler((list) => alerts.applyFired(list));
-  keepSyncing(() => alerts.items);
+  setAlertSource({ payload: () => alerts.syncPayload(), apply: (answer, sent) => alerts.applyRemote(answer, sent) });
+  keepSyncing();
+  syncAlerts(0);   // at the start: get what the other PCs did
 }
 
 function renderAlerts(items = alerts.items) {

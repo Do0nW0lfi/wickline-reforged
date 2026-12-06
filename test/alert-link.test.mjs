@@ -37,21 +37,28 @@ try {
     const dead = await (await hook({ url: 'http://127.0.0.1:9/alerts', test: true })).json();
     assert.equal(dead.ok, false);
   });
-  await ok('the alert list arrives (cleaned), and what fired comes back', async () => {
+  await ok('the sync arrives (cleaned), the service\'s list comes back, and a trigger shows up as triggered', async () => {
     const list = [{ id: 'a1', symbol: 'YAHOO:NVDA', condition: 'up', price: 105, message: 'hi', active: true, created: 1, evil: 'x' }, { id: 'x' }];
     const r = await (await hook({ url: svc.url, token: 'SECRET', alerts: list })).json();
-    assert.deepEqual([r.ok, r.stored, r.fired], [true, 1, []]);
+    assert.deepEqual([r.ok, r.stored, r.deleted], [true, 1, []]);
+    assert.deepEqual([r.alerts.length, r.alerts[0].id, r.alerts[0].rev, r.alerts[0].evil], [1, 'a1', 1, undefined]);
     const rules = await (await fetch(svc.url, { headers: { Authorization: 'Bearer SECRET' } })).json();
     assert.equal(rules.length, 1); assert.equal(rules[0].ticker, 'NVDA');
     fs.writeFileSync(prices, JSON.stringify({ 'YAHOO:NVDA': 100.5 }));
     await new Promise((r) => setTimeout(r, 700));
     fs.writeFileSync(prices, JSON.stringify({ 'YAHOO:NVDA': 106 }));
-    let fired = [];
-    for (let i = 0; i < 40 && !fired.length; i++) {
+    let a;
+    for (let i = 0; i < 40 && !a; i++) {
       await new Promise((r) => setTimeout(r, 150));
-      fired = (await (await hook({ url: svc.url, token: 'SECRET', alerts: list })).json()).fired;
+      const got = (await (await hook({ url: svc.url, token: 'SECRET', alerts: [] })).json()).alerts.find((x) => x.id === 'a1');
+      if (got && !got.active) a = got;
     }
-    assert.equal(fired.length, 1); assert.equal(fired[0].id, 'a1'); assert.equal(fired[0].price, 106);
+    assert.ok(a, 'triggered');
+    assert.deepEqual([a.triggerPrice, a.rev], [106, 2]);
+  });
+  await ok('a delete goes through, and the other side is told', async () => {
+    const r = await (await hook({ url: svc.url, token: 'SECRET', alerts: [], deleted: ['a1', 5] })).json();
+    assert.deepEqual([r.alerts.length, r.deleted], [0, ['a1']]);
   });
   await ok('a wrong token is reported', async () => {
     const r = await (await hook({ url: svc.url, token: 'nope', alerts: [] })).json();

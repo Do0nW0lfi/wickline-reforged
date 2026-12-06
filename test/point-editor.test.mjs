@@ -58,7 +58,7 @@ ok('a label sits where it always did until the user moves it (#18)', () => {
   assert.equal(labelPosDefault('hline'), 'right', 'a horizontal line: at the right edge');
   assert.equal(labelPosDefault('hray'), 'left', 'a ray: at its start');
   assert.equal(labelPosDefault('vline'), 'left', 'a vertical line: at the top');
-  assert.equal(labelPosDefault('rect'), 'left', 'a rectangle: top left');
+  assert.equal(labelPosDefault('rect'), 'center', 'a rectangle: in its middle');
   assert.equal(labelPosDefault('trend'), 'center', 'a line: above its middle');
 });
 

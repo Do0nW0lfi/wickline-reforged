@@ -1168,7 +1168,10 @@ export class DrawingLayer {
         x = x1 + 6; align = 'left';
         if (pos === 'left') { y = 16; base = 'top'; } else if (pos === 'right') y = size.height - 16; else { y = size.height / 2; base = 'middle'; }
         break;
-      case 'rect': if (x1 == null || x2 == null || y2 == null) return; x = along(Math.min(x1, x2) - 4, Math.max(x1, x2) + 4); y = Math.min(y1, y2) - 4; break;
+      case 'rect': // inside the rectangle, halfway between its top and bottom; left / middle / right sets the horizontal place
+        if (x1 == null || x2 == null || y2 == null) return;
+        x = along(Math.min(x1, x2) + 2, Math.max(x1, x2) - 2); y = (y1 + y2) / 2; base = 'middle';
+        break;
       default: { // lines: above the line, at its left end, middle or right end
         if (x1 == null || x2 == null || y2 == null) return;
         const [l, r] = x1 <= x2 ? [[x1, y1], [x2, y2]] : [[x2, y2], [x1, y1]];

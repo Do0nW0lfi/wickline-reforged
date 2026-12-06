@@ -334,7 +334,7 @@
 
   <div id="alert-modal" class="modal" hidden>
     <div class="modal-card alert-card" role="dialog" aria-label="Create alert" data-i18n-aria-label="alert.create">
-      <div class="modal-head"><span data-i18n="alert.create">Create alert</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
+      <div class="modal-head"><span id="al-title" data-i18n="alert.create">Create alert</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
       <form id="alert-form" class="form">
         <label><span data-i18n="common.symbol">Symbol</span><button type="button" id="al-symbol" class="field-btn"></button></label>
         <label><span data-i18n="alert.condition">Condition</span>
@@ -342,8 +342,9 @@
         </label>
         <label><span data-i18n="common.price">Price</span><input id="al-price" class="field" type="number" step="any" required></label>
         <label><span data-i18n="alert.message">Message</span><input id="al-msg" class="field" placeholder="Optional note" data-i18n-placeholder="alert.notePh" maxlength="120"></label>
-        <p class="form-note" data-i18n="alert.formNote">Alerts are checked against live prices while Wickline is open in a tab. You'll get a sound, an on-screen message and, if you allow it, a desktop notification.</p>
-        <div class="pop-actions"><button type="button" class="btn-ghost close" data-i18n="common.cancel">Cancel</button><button type="submit" class="btn-primary" data-i18n="common.create">Create</button></div>
+        <p id="al-edit-note" class="form-note" data-i18n="alert.editNote" hidden>Saving arms the alert again.</p>
+        <p id="al-form-note" class="form-note" data-i18n="alert.formNote">Alerts are checked against live prices while Wickline is open in a tab. You'll get a sound, an on-screen message and, if you allow it, a desktop notification.</p>
+        <div class="pop-actions"><button type="button" class="btn-ghost close" data-i18n="common.cancel">Cancel</button><button type="submit" id="al-submit" class="btn-primary" data-i18n="common.create">Create</button></div>
       </form>
     </div>
   </div>

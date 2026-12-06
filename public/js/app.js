@@ -1427,6 +1427,7 @@ $('#wl-browse').addEventListener('click', () => showTab('markets'));
 // Alerts
 const alertModal = $('#alert-modal');
 let alertSymbol = null;
+let alertEditId = null;   // the alert being edited, null when a new one is created
 
 const alerts = new AlertManager({
   evaluate: !POPOUT,
@@ -1470,6 +1471,7 @@ function renderAlerts(items = alerts.items) {
       <div class="al-main"><b>${esc(displayTicker(a.symbol))}</b> ${esc(CONDITIONS[a.condition])} <b>${price}</b>
         ${a.message ? `<small>${esc(a.message)}</small>` : ''}<small class="${a.active ? 'up' : 'muted'}">${esc(meta)}</small></div>
       <div class="al-actions">
+        <button data-al="edit" data-id="${a.id}" title="${esc(t('alert.editTip'))}" aria-label="${esc(t('alert.editTip'))}">✎</button>
         ${a.active ? '' : `<button data-al="rearm" data-id="${a.id}" title="${esc(t('alert.restart'))}">↻</button>`}
         <button data-al="del" data-id="${a.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">×</button>
       </div></div>`;
@@ -1481,6 +1483,7 @@ $('#al-rows').addEventListener('click', (e) => {
   if (b) {
     if (b.dataset.al === 'del') alerts.remove(b.dataset.id);
     if (b.dataset.al === 'rearm') alerts.rearm(b.dataset.id);
+    if (b.dataset.al === 'edit') openAlertEdit(b.dataset.id);
     return;
   }
   const row = e.target.closest('[data-al-sym]');
@@ -1490,8 +1493,35 @@ $('#al-add').addEventListener('click', () => openAlertDialog());
 $('#al-clear').addEventListener('click', () => alerts.clearTriggered());
 $('#alert-btn').addEventListener('click', () => openAlertDialog());
 
+/** The alert dialog as "create" (editing = null) or "edit" (the alert's id). */
+function alertDialogMode(editing) {
+  alertEditId = editing;
+  $('#al-title').textContent = t(editing ? 'alert.edit' : 'alert.create');
+  $('#al-submit').textContent = t(editing ? 'common.save' : 'common.create');
+  $('#al-edit-note').hidden = true;
+  $('#al-form-note').hidden = false;
+}
+
+/** Opens the dialog with an existing alert's values; a triggered one is armed again when saved. */
+function openAlertEdit(id) {
+  const a = alerts.items.find((x) => x.id === id);
+  if (!a) return;
+  alertDialogMode(id);
+  alertSymbol = a.symbol;
+  $('#al-symbol').textContent = displayTicker(a.symbol);
+  $('#al-cond').value = a.condition;
+  $('#al-price').value = String(a.price);
+  $('#al-msg').value = a.message || '';
+  $('#al-edit-note').hidden = a.active;   // only a triggered alert is armed again by saving
+  $('#al-form-note').hidden = !a.active;
+  alertModal.hidden = false;
+  $('#al-price').focus();
+  $('#al-price').select();
+}
+
 function openAlertDialog(symbol = activeView?.state.symbol, price = null) {
   if (!symbol) return;
+  alertDialogMode(null);
   alertSymbol = symbol;
   $('#al-symbol').textContent = displayTicker(symbol);
   let p = price;
@@ -1515,7 +1545,10 @@ $('#alert-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const price = Number($('#al-price').value);
   if (!alertSymbol || !Number.isFinite(price)) return;
-  alerts.add({ symbol: alertSymbol, condition: $('#al-cond').value, price, message: $('#al-msg').value.trim() });
+  const fields = { symbol: alertSymbol, condition: $('#al-cond').value, price, message: $('#al-msg').value.trim() };
+  if (alertEditId) alerts.update(alertEditId, fields);
+  else alerts.add(fields);
+  alertEditId = null;
   alertModal.hidden = true;
   toast(t('alert.set', { what: alertText($('#al-cond').value, displayTicker(alertSymbol), price) }));
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
@@ -1531,6 +1564,11 @@ const search = new SymbolSearch({
     else if (mode === 'compare') {
       if (activeView?.addCompare(full)) toast(t('app.cmp.on', { ticker: displayTicker(full) }));
       else toast(t('app.cmp.dup'));
+    } else if (mode === 'alert' && alertEditId) {   // a different symbol for the alert being edited: the other fields stay
+      alertSymbol = full;
+      $('#al-symbol').textContent = displayTicker(full);
+      alertModal.hidden = false;
+      $('#al-price').focus();
     } else if (mode === 'alert') openAlertDialog(full);
     else activeView?.setSymbol(full);
   },

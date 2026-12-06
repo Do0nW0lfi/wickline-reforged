@@ -41,6 +41,20 @@ export class AlertManager {
     return a;
   }
 
+  /**
+   * Changes an alert (symbol, condition, price, message). It is armed again, also when it had triggered, and the price
+   * seen so far is forgotten, so it can't trigger on the price it is changed at. Returns the alert, or null.
+   */
+  update(id, { symbol, condition, price, message }) {
+    const a = this.items.find((x) => x.id === id);
+    if (!a || !Number.isFinite(Number(price))) return null;
+    this.last.delete(a.symbol);
+    this.last.delete(symbol);
+    Object.assign(a, { symbol, condition, price: Number(price), message: message || '', active: true, triggeredAt: null, triggerPrice: null });
+    this.save();
+    return a;
+  }
+
   remove(id) { this.items = this.items.filter((a) => a.id !== id); this.save(); }
 
   rearm(id) {

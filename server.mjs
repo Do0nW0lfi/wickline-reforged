@@ -28,7 +28,7 @@ import { sessionOfTime } from './public/js/ext-hours.js';
 import { History } from './lib/history.mjs';
 import { overnightBars, mergeOvernight } from './lib/overnight.mjs';
 import { cleanHookUrl, cleanAlerts, cleanIds, syncAlerts, checkService } from './lib/alert-hook.mjs';
-import { SETTINGS_LIMIT, cleanSettings, readSettings, resolveSettingsPath, writeSettings } from './lib/settings-file.mjs';
+import { DEVICE_KEYS, SETTINGS_LIMIT, cleanSettings, readSettingsFile, resolveSettingsPath, updateSettings, writeSettings } from './lib/settings-file.mjs';
 import { monthOf } from './lib/history-store.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
 import os from 'node:os';
@@ -528,8 +528,10 @@ function sendPrivate(res, status, body) {
 }
 
 /**
- * The page's settings in a file (public/js/settings-sync.js): GET gives the file's contents, POST
- * replaces them with a snapshot. Only Wickline's own page may use it (same check as the history).
+ * The page's settings in a file (public/js/settings-sync.js), which several computers may share. GET gives the file's
+ * contents, its version and which settings stay on each computer (`?version=` the page already has: just
+ * { unchanged: true } if it is still that). POST { set, remove } changes only those entries of the file; POST { data }
+ * replaces the whole file (the old way). Only Wickline's own page may use it (same check as the history).
  */
 async function handleSettings(req, res) {
   if (!trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
@@ -537,13 +539,22 @@ async function handleSettings(req, res) {
   try {
     if (req.method === 'POST') {
       const body = await readJson(req, SETTINGS_LIMIT);
+      if (body.set !== undefined || body.remove !== undefined) {
+        if ((body.set !== undefined && !cleanSettings(body.set)) || (body.remove !== undefined && !Array.isArray(body.remove))) {
+          return sendPrivate(res, 400, { error: 'set must be an object and remove a list' });
+        }
+        return sendPrivate(res, 200, { ok: true, ...(await updateSettings(settingsFile, body)) });
+      }
       const data = cleanSettings(body.data);
       if (!data) return sendPrivate(res, 400, { error: 'data must be an object' });
       await writeSettings(settingsFile, data);
       return sendPrivate(res, 200, { ok: true });
     }
     try {
-      return sendPrivate(res, 200, { enabled: true, file: settingsFile, data: await readSettings(settingsFile) });
+      const { data, version } = await readSettingsFile(settingsFile);
+      const have = new URL(req.url, 'http://x').searchParams.get('version');
+      if (have && have === version) return sendPrivate(res, 200, { enabled: true, file: settingsFile, version, unchanged: true });
+      return sendPrivate(res, 200, { enabled: true, file: settingsFile, data, version, local: DEVICE_KEYS });
     } catch (e) { // exists but unreadable: the page must not overwrite it
       return sendPrivate(res, 200, { enabled: true, file: settingsFile, error: e.message });
     }

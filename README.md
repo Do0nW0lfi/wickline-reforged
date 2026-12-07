@@ -562,9 +562,13 @@ npm start -- --settings "D:\Daten\wickline-settings.json"
 
 On Windows (cmd): `set WICKLINE_SETTINGS_FILE=D:\Daten\wickline-settings.json` and then `npm start`. A path ending in a slash (or an existing folder) gets `wickline-settings.json` inside it; `~` is your home folder.
 
-- The page loads the file before the app starts, and saves every change back a moment later. The file is one JSON object with the same `wickline.*` entries the browser would hold.
+- The page loads the file before the app starts, and saves every change back a moment later: only the entries that changed, so what another computer changed meanwhile stays. The file is one JSON object with the same `wickline.*` entries the browser would hold.
 - **First run with a file:** if the file is empty or missing, what the browser already has is written to it. After that, the file wins.
-- Any browser, port or the desktop app that uses the same server setting sees the same settings. Changes in two open tabs: the last save wins.
+- Any browser, port or the desktop app that uses the same server setting sees the same settings. If two changes touch the same entry (the same watchlist, say), the later save wins; different entries never overwrite each other.
+- **Several computers, one file** (for example in a cloud folder such as Seafile, Dropbox or OneDrive): every 20 seconds and whenever you come back to the window, Wickline looks whether another computer changed the file, takes those changes and **reloads by itself** once you haven't touched the mouse or keyboard for 3 seconds (at once if the window is hidden, and never twice within 30 seconds). A setting you changed and that hasn't been saved yet wins over the other computer's. Pop-out windows don't look for changes.
+- **What stays on each computer** and never goes into the file: window and panel sizes (`layoutSizes`, `sideWidth`, `sideTab`, the panel heights), the open charts and layout (`workspace`, `state`), what a panel was last looking at (`marketGroup`, `editorScript`, `news`, `screener`, `heatmap`, the strategy tester's range), collapsed watchlist sections, caches (`symNames`, `paint`) and the update-check state. The list is `DEVICE_KEYS` in `lib/settings-file.mjs`. Entries of that kind that are already in a file are ignored.
+- **Alerts:** with an [alert service](#alert-service) set in Settings the alerts are kept there (every computer shares them), and not in the file. Without one they are in the file like everything else.
+- A cloud client can still make "conflicted copies" if two computers write within the seconds the sync takes; Wickline then keeps working with the file it was given and ignores the copies. Writing only what changed makes this rare.
 - A file that can't be read is left alone (nothing is overwritten); the app then runs from the browser's own storage.
 - It includes everything stored under `wickline.*`, also keys you entered such as a Twelve Data key, so keep the file private.
 - Only the page the server itself serves can read or write the file, and only when opened as `localhost` or by IP address.

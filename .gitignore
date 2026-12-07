@@ -5,4 +5,4 @@ dist/
 node_modules/
 npm-debug.log*
 __pycache__/
-wickline-settings.json
+wickline-settings.json*

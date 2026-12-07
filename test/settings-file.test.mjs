@@ -118,12 +118,15 @@ function page({ answer, status = 200, entries = {} }) {
   const listeners = {};
   const win = {
     localStorage,
+    sessionStorage: new FakeStorage(),
     addEventListener: (t, f) => { listeners[t] = f; },
   };
   const ctx = {
     window: win, Storage: FakeStorage, console,
     XMLHttpRequest: class { open() {} setRequestHeader() {} send() { this.status = status; this.responseText = JSON.stringify(answer); } },
     fetch: (url, init) => { sent.push({ url, body: JSON.parse(init.body), headers: init.headers }); return Promise.resolve({ ok: true }); },
+    location: { search: '', reload() {} },
+    setInterval: () => 0,
     setTimeout: (f) => { timers.push(f); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },
     document: { addEventListener() {}, visibilityState: 'visible' },
@@ -149,12 +152,13 @@ await ok('page: a saved file replaces the browser\'s wickline.* entries, other k
 await ok('page: an empty file receives what the browser already has', () => {
   const p = page({ answer: { enabled: true, data: {} }, entries: { 'wickline.theme': '"dark"', 'unrelated': 'x' } });
   assert.equal(p.sent.length, 1);
-  assert.deepEqual(p.sent[0].body, { data: { 'wickline.theme': '"dark"' } });
+  assert.deepEqual(p.sent[0].body, { set: { 'wickline.theme': '"dark"' }, remove: [] });
   assert.equal(p.sent[0].headers['X-Wickline'], '1');
   assert.equal(p.sent[0].url, 'api/settings');
 });
 
-await ok('page: changes are saved after a pause, once, and only for wickline.* keys', () => {
+const tick = () => new Promise((r) => setImmediate(r));
+await ok('page: changes are saved after a pause, once, and only for wickline.* keys', async () => {
   const p = page({ answer: { enabled: true, data: { 'wickline.a': '1' } } });
   p.localStorage.setItem('unrelated', 'x');
   p.runTimers();
@@ -165,14 +169,15 @@ await ok('page: changes are saved after a pause, once, and only for wickline.* k
   assert.equal(p.sent.length, 0, 'waits for the pause');
   p.runTimers();
   assert.equal(p.sent.length, 1);
-  assert.deepEqual(p.sent[0].body, { data: { 'wickline.b': '3' } });
+  assert.deepEqual(p.sent[0].body, { set: { 'wickline.b': '3' }, remove: ['wickline.a'] }, 'only what changed');
+  await tick();
   p.localStorage.setItem('wickline.b', '3');
   p.runTimers();
   assert.equal(p.sent.length, 1, 'unchanged: nothing sent');
   p.listeners.pagehide?.();
 });
 
-await ok('page: no server, no settings file, or an unreadable file: nothing is touched', () => {
+await ok('page: no server, no settings file, or an unreadable file: nothing is touched', async () => {
   for (const args of [{ answer: null, status: 404 }, { answer: { enabled: false } }, { answer: { enabled: true, error: 'broken' } }]) {
     const p = page({ ...args, entries: { 'wickline.a': '1' } });
     p.localStorage.setItem('wickline.a', '2');

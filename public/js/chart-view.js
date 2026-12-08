@@ -7,13 +7,13 @@ import { createFeed, tfById, parseSymbol, displayTicker, isCryptoSymbol, sourceN
 import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
 import { DrawingLayer, DRAW_COLORS, SYMBOL_SIZE, TOOLS, isSymbol } from './drawings.js';
+import { ShiftDragMeasure } from './shift-measure.js';
+import { PriceAxisActions } from './price-axis-actions.js';
+import { alertLineStyle, alertAtCoordinate, ALERT_LINE_ID_PREFIX } from './alert-line-style.js';
 import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './entry-visibility.js';
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
-import { templates } from './templates.js';
 import { getWatermark, watermarkOptions } from './watermark.js';
 import { nameFor } from './names.js';
-import { hasTemplates } from './draw-templates.js';
-import { closeTemplateMenu, openTemplateMenu, redrawTemplateMenu, refreshTemplateMenu, templateMenuId } from './template-menu.js';
 import { closeVpPanel, openVpPanel, vpPanelId } from './vp-panel.js';
 import { closeAvwapPanel, openAvwapPanel, avwapPanelId } from './avwap-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
@@ -26,6 +26,9 @@ import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
 import { makeAxisFormatters, timeAxisMode } from './tz-display.js';
+import { createTemplates, drawingStyleOf, migrateOldDrawTemplates, stylePatch } from './templates.js';
+import { savedListHtml, bindSavedList, openPopover, closePopover, popoverOpen } from './saved-list.js';
+import { askConfirm } from './confirm-dialog.js';
 import { startDownload, whenDownloaded, formatBytes } from './history.js';
 
 const DAY = 86400;
@@ -49,7 +52,67 @@ export const THEMES = {
 
 let currentTheme = 'dark';
 const VIEWS = new Set();
-templates.onChange(redrawTemplateMenu); // a change in one chart's menu shows in the open one
+
+/** Saved layouts, indicator templates and drawing templates (#43), shared with the app shell. */
+migrateOldDrawTemplates(store); // looks saved by the fork's earlier template menu
+export const templates = createTemplates(store);
+
+// --- Drawing templates: the popover from the drawing toolbar's bookmark button ---------------
+const drawTpl = { view: null, id: null, bound: false };
+
+function renderDrawTemplates(anchor) {
+  const d = drawTpl.view?.drawings.selected;
+  if (!d) { closeDrawTemplates(); return; }
+  const tool = TOOLS[d.type]?.label || '';
+  const items = templates.list('drawing', d.type).map((e) => ({ id: e.id, name: e.name, swatch: safeColor(e.data.color, null) }));
+  const hasDefault = !!templates.defaultStyle(d.type);
+  const el = openPopover(anchor, `
+    <div class="pop-title">${esc(t('tpl.drawTitle', { tool }))}</div>
+    ${savedListHtml({ items, placeholder: t('tpl.drawName'), empty: t('tpl.drawEmpty') })}
+    <div class="pop-section"></div>
+    <p class="pop-note">${esc(t(hasDefault ? 'tpl.defaultOn' : 'tpl.defaultHint', { tool }))}</p>
+    <div class="tpl-defaults">
+      <button type="button" class="btn-ghost" data-tpl-default="set">${esc(t('tpl.setDefault'))}</button>
+      ${hasDefault ? `<button type="button" class="btn-ghost" data-tpl-default="reset">${esc(t('tpl.resetDefault'))}</button>` : ''}
+    </div>`, { owner: '[data-db="tpl"]', className: 'tpl-draw' });
+  drawTpl.id = d.id;
+  if (drawTpl.bound) return;
+  drawTpl.bound = true;
+  const refresh = () => { const b = drawTpl.view?.q('[data-db="tpl"]'); if (b) renderDrawTemplates(b); };
+  const selected = () => drawTpl.view?.drawings.selected || null;
+  bindSavedList(el, {
+    onApply: (id) => {
+      const e = templates.get('drawing', id);
+      if (e && selected()) drawTpl.view.drawings.updateSelected(stylePatch(e.data));
+      closeDrawTemplates();
+    },
+    onDelete: async (id) => {
+      const e = templates.get('drawing', id);
+      if (e && await askConfirm(t('tpl.confirmDelete', { name: e.name }))) { templates.remove('drawing', id); refresh(); }
+    },
+    onSave: async (name) => {
+      const cur = selected();
+      if (!cur) return;
+      const old = templates.find('drawing', name, cur.type);
+      if (old && !await askConfirm(t('tpl.confirmReplace', { name: old.name }), { ok: t('tpl.replace'), danger: false })) return;
+      if (selected() !== cur) return; // deselected while asking
+      templates.save('drawing', name, drawingStyleOf(cur), cur.type);
+      refresh();
+    },
+  });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tpl-default]');
+    const cur = selected();
+    if (!b || !cur || !el.classList.contains('tpl-draw')) return;
+    templates.setDefaultStyle(cur.type, b.dataset.tplDefault === 'set' ? drawingStyleOf(cur) : null);
+    refresh();
+  });
+}
+
+function closeDrawTemplates() {
+  if (popoverOpen('tpl-draw')) closePopover();
+  drawTpl.id = null;
+}
 // Test hook for the end-to-end tests (test/e2e.mjs), only when the page is opened with ?e2e.
 if (typeof location !== "undefined" && new URLSearchParams(location.search).has("e2e")) window.__wickline = { views: () => [...VIEWS] };
 export const currentThemeName = () => currentTheme;
@@ -187,10 +250,10 @@ const STROKE_ICONS = {
   dotted: '<path d="M3.5 12h.01M8.5 12h.01M13.5 12h.01M18.5 12h.01" stroke-width="3"/>',
 };
 const strokeIcon = (style) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${STROKE_ICONS[style]}</svg>`;
+const ICON_TEMPLATE = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_DUPLICATE = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><rect x="8" y="8" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
 const ICON_LOCK = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="5" y="11" width="14" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const ICON_UNLOCK = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="5" y="11" width="14" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 7.5-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-const ICON_TEMPLATE = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="4" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4" y="13" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 16.5h7M16.5 13v7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const ICON_EDIT = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_LABELS = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 7V5h11v2M9.5 5v13M7.5 18h4M14 12h6M17 12v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -266,7 +329,7 @@ export const settingsOpen = () => !!settings.el && !settings.el.hidden;
 export class ChartView {
   /**
    * hooks: onActivate, onChange, onStatus, onUpdate, onCrosshair, onToolChange, onMaximize,
-   *        onPopout, onSearch, onEditScript, onCreateAlert — each called with (view, ...)
+   *        onPopout, onSearch, onEditScript, onCreateAlert, onEditAlertLine — called with (view, ...)
    */
   constructor(host, state, hooks = {}) {
     initSettings();
@@ -310,7 +373,7 @@ export class ChartView {
         <button data-db="edit" title="${t('draw.edit')}" aria-label="${t('draw.edit')}" hidden>${ICON_EDIT}</button>
         <button data-db="fib" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
         <button data-db="avwap" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
-        <button data-db="tpl" title="${t('tpl.button')}" aria-label="${t('tpl.button')}" hidden>${ICON_TEMPLATE}</button>
+        <button data-db="tpl" title="${t('tpl.drawButton')}" aria-label="${t('tpl.drawButton')}" aria-haspopup="dialog">${ICON_TEMPLATE}</button>
         <button data-db="duplicate" title="${t('draw.duplicate')}" aria-label="${t('draw.duplicate')}">${ICON_DUPLICATE}</button>
         <button data-db="lock" title="${t('draw.lock')}" aria-label="${t('draw.lock')}" aria-pressed="false">${ICON_UNLOCK}</button>
         <button data-db="delete" title="${t('chart.deleteDel')}">${ICON_TRASH}</button>
@@ -376,6 +439,7 @@ export class ChartView {
     this.loadGen = 0;
     this.loadingOlder = false;
     this.lastCrosshair = null;
+    this.hoveredAlertId = null;
     this.live = new Map();      // indicator id -> entry
     this.compareEntries = new Map();
     this.alertList = [];
@@ -402,6 +466,7 @@ export class ChartView {
       onSelect: (d) => this.showDrawBar(d),
       onHistoryChange: () => this.hooks.onDrawingHistory?.(this),
       theme: { bg: THEMES[currentTheme].bg, text: THEMES[currentTheme].strong },
+      styleFor: (tool) => templates.defaultStyle(tool),
     });
     this.countdown = new Countdown(this, { up: CANDLES.up, down: CANDLES.down });
     // Pre-market / after-hours / overnight tint: only US stocks, intraday up to hourly bars (longer ones mix sessions), with Ext on.
@@ -413,6 +478,7 @@ export class ChartView {
     VIEWS.add(this);
     this.bindEvents();
     this.rebuildSeries();
+    this.priceAxisActions = new PriceAxisActions(this);
     for (const c of this.state.compares) this.startCompare(c);
   }
 
@@ -494,8 +560,43 @@ export class ChartView {
     return { layer: this.drawings, host: this.chartEl, point };
   }
 
+  /** Hit a visible alert line/title/price label, without stealing drawing or trading gestures. */
+  alertLineHit(e) {
+    const d = this.drawings;
+    if (!this.hooks.onEditAlertLine || this.destroyed || this.rebuilding || this.replayPick || this.drag
+      || !this.main || !this.bars.length || d.key !== this.state.symbol || d.tool !== 'cursor'
+      || d.pending || d.drag || d.measuring || d.erasing || this.shiftMeasure?.session
+      || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || (e.button != null && e.button > 0)
+      || !this.q('.overlay.loading').hidden || !this.q('.overlay.error').hidden) return null;
+    const pane = this.chart.panes()[0], paneEl = pane?.getHTMLElement();
+    if (!paneEl) return null;
+    const r = this.chartEl.getBoundingClientRect(), pr = paneEl.getBoundingClientRect();
+    const left = this.chart.priceScale('left').width(), right = left + this.chart.timeScale().width();
+    const x = e.clientX - r.left, y = e.clientY - pr.top;
+    if (!(x >= left && x <= right + this.chart.priceScale('right').width() && y >= 0 && y < pane.getHeight())) return null;
+    // Leave a title-sized strip plus the right scale available even when a drawing shares the level.
+    const label = x >= right - Math.max(60, this.chart.options().layout.fontSize * 6);
+    const a = alertAtCoordinate(this.alertList, this.state.symbol, y,
+      (price) => this.main.priceToCoordinate(price), label ? 12 : 6, this.hoveredAlertId);
+    if (!a) return null;
+    if (x < right && this.paperHit(y)) return null;
+    if (!label && d.hitTest(x - left, y)) return null; // ordinary drawing bodies retain priority
+    return { id: a.id, label };
+  }
+
   // --- events ----------------------------------------------------------------
   bindEvents() {
+    this.shiftMeasure = new ShiftDragMeasure(this.chartEl, this.drawings, {
+      canStart: (point) => !this.destroyed && !this.rebuilding && !this.replayPick && !this.drag
+        && this.drawings.tool === 'cursor' && !this.drawings.pending && !this.drawings.drag && this.q('.overlay.loading').hidden
+        && (!point || !this.paperHit(point.y)),
+      pointAt: (e, outside) => {
+        const p = this.paneCoords(e, outside);
+        if (!p) return null;
+        return { x: Math.max(0, Math.min(this.chart.timeScale().width(), p.x)),
+          y: Math.max(0, Math.min(this.chart.panes()[0].getHeight(), p.y)) };
+      },
+    });
     this.el.addEventListener('pointerdown', (e) => {
       if (!e.target.closest('.lg-toggle')) this.hooks.onActivate?.(this);
     }, true);
@@ -507,6 +608,7 @@ export class ChartView {
       down = { x: e.clientX, y: e.clientY };
       this.dragged = false;
       if (e.button !== 0) return;
+      if (this.alertLineHit(e)?.label) return; // a title click must not begin a co-located drawing drag
       const p = this.paneCoords(e);
       if (!p || this.replayPick) return;
       if (this.beginPaperDrag(p, e)) return;
@@ -537,15 +639,22 @@ export class ChartView {
       if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return; // a drag
       if (this.dragged) { this.dragged = false; return; }
       if (this.replayPick) { this.pickReplayAt(this.paneCoords(e)); return; }
+      const alert = this.alertLineHit(e);
+      if (alert) { e.preventDefault(); this.hooks.onEditAlertLine(this, alert.id); return; }
       this.drawings.handleClick({ point: this.paneCoords(e), shift: e.shiftKey });
     }, true);
 
     this.chart.subscribeCrosshairMove((param) => {
       if (this.rebuilding) return;
       const real = !!param.sourceEvent; // false when another chart moved our crosshair
+      if (real || !param.point) {
+        const id = param.hoveredObjectId;
+        this.hoveredAlertId = typeof id === 'string' && id.startsWith(ALERT_LINE_ID_PREFIX) ? id.slice(ALERT_LINE_ID_PREFIX.length) : null;
+      }
       if (real) this.drawings.handleMove(param);
       if (this.replayPick) this.movePick(param);
-      else if (real && !this.drag) this.chartEl.style.cursor = param.point && this.paperHit(param.point.y) ? 'ns-resize' : '';
+      else if (real && !this.drag) this.chartEl.style.cursor = param.point && this.paperHit(param.point.y) ? 'ns-resize'
+        : !param.sourceEvent.buttons && this.alertLineHit(param.sourceEvent) ? 'pointer' : '';
       this.updateLegend(param);
       this.positionPaneLegends();
       if (real || !param.point) this.hooks.onCrosshair?.(this, param);
@@ -632,6 +741,11 @@ export class ChartView {
       const act = e.target.closest('[data-db]')?.dataset.db;
       if (act === 'delete') this.drawings.deleteSelected();
       if (act === 'duplicate') this.drawings.duplicateSelected();
+      if (act === 'tpl') {
+        const btn = e.target.closest('[data-db="tpl"]');
+        if (popoverOpen('tpl-draw') && drawTpl.view === this) closeDrawTemplates();
+        else { closeFibPanel(); closeVpPanel(); closeAvwapPanel(); closePointEditor(); drawTpl.view = this; renderDrawTemplates(btn); }
+      }
       if (act === 'lock') this.drawings.toggleLockSelected();
       if (act === 'labels') {
         const d = this.drawings.selected;
@@ -652,7 +766,6 @@ export class ChartView {
         else this.toggleFibPanel(anchor);
       }
       if (act === 'avwap') this.toggleAvwapPanel(e.target.closest('[data-db="avwap"]'));
-      if (act === 'tpl') this.toggleTemplateMenu(e.target.closest('[data-db="tpl"]'));
       if (act === 'edit') this.togglePointEditor(e.target.closest('[data-db="edit"]'));
     });
     bar.querySelector('.db-text').addEventListener('input', (e) => this.drawings.updateSelected({ text: e.target.value }));
@@ -672,28 +785,10 @@ export class ChartView {
     if (!d || d.type !== 'fib') return;
     if (fibPanelId() === d.id) { closeFibPanel(); return; }
     closeSettings();
-    closeTemplateMenu();
+    closeDrawTemplates();
     openFibPanel(anchor, d, {
       onChange: (fib) => this.drawings.updateSelected({ fib }),
       onReset: () => this.drawings.updateSelected({ fib: undefined, labels: undefined }),
-    });
-  }
-
-  /** The templates button: the tool's default and custom looks (template-menu.js). */
-  toggleTemplateMenu(anchor) {
-    const d = this.drawings.selected;
-    if (!d || !hasTemplates(d.type)) return;
-    if (templateMenuId() === d.id) { closeTemplateMenu(); return; }
-    closeFibPanel();
-    closeVpPanel();
-    closeAvwapPanel();
-    closePointEditor();
-    closeSettings();
-    openTemplateMenu(anchor, d, {
-      store: templates,
-      title: TOOLS[d.type]?.label || '',
-      toolColor: TOOLS[d.type]?.color,
-      apply: (patch) => this.drawings.updateSelected(patch),
     });
   }
 
@@ -705,7 +800,7 @@ export class ChartView {
     closeFibPanel();
     closeAvwapPanel();
     closeSettings();
-    closeTemplateMenu();
+    closeDrawTemplates();
     openVpPanel(anchor, d, {
       onChange: (vp) => this.drawings.updateSelected({ vp }),
       onReset: () => this.drawings.updateSelected({ vp: undefined }),
@@ -717,7 +812,7 @@ export class ChartView {
     const d = this.drawings.selected;
     if (!d || d.type !== 'avwap') return;
     if (avwapPanelId() === d.id) { closeAvwapPanel(); return; }
-    closeFibPanel(); closeVpPanel(); closeSettings(); closeTemplateMenu();
+    closeFibPanel(); closeVpPanel(); closeSettings(); closeDrawTemplates();
     openAvwapPanel(anchor, d, {
       onChange: (avwap) => this.drawings.updateSelected({ avwap }),
       onReset: () => this.drawings.updateSelected({ avwap: undefined }),
@@ -731,7 +826,7 @@ export class ChartView {
     closeVpPanel();
     closeAvwapPanel();
     closeSettings();
-    closeTemplateMenu();
+    closeDrawTemplates();
     openPointEditor(anchor, d, {
       title: TOOLS[d.type]?.label || '',
       daily: this.tf.daily,
@@ -752,9 +847,9 @@ export class ChartView {
     const bar = this.q('.draw-bar');
     bar.hidden = !d;
     if (!d || fibPanelId() !== d.id) closeFibPanel(); // the panel belongs to the Fib that was selected
-    if (!d || templateMenuId() !== d.id) closeTemplateMenu(); else refreshTemplateMenu(d);
     if (!d || vpPanelId() !== d.id) closeVpPanel(); // likewise for a volume profile
     if (!d || avwapPanelId() !== d.id) closeAvwapPanel();
+    if (drawTpl.view === this && (!d || drawTpl.id !== d.id)) closeDrawTemplates(); // and the templates to that drawing
     if (!d || pointEditorId() !== d.id) closePointEditor();
     else refreshPointEditor(d); // dragged or edited: show the new values
     if (!d) return;
@@ -789,7 +884,6 @@ export class ChartView {
     bar.querySelector('[data-db="fib"]').hidden = !['fib', 'vprofile'].includes(d.type);
     bar.querySelector('[data-db="avwap"]').hidden = d.type !== 'avwap';
     bar.querySelector('[data-db="edit"]').hidden = !editablePoints(d).length;
-    bar.querySelector('[data-db="tpl"]').hidden = !hasTemplates(d.type);
     const lock = bar.querySelector('[data-db="lock"]');
     lock.classList.toggle('on', !!d.locked);
     lock.innerHTML = d.locked ? ICON_LOCK : ICON_UNLOCK;
@@ -900,6 +994,7 @@ export class ChartView {
 
   /** New theme colors: chart chrome always; series only when candle/line colors changed. */
   restyle(seriesChanged) {
+    this.priceAxisActions?.close();
     this.applyTheme();
     this.countdown.colors = { up: CANDLES.up, down: CANDLES.down };
     if (seriesChanged) this.rebuildSeries();
@@ -1280,6 +1375,9 @@ export class ChartView {
 
   /** Recreate every series in z-order: volume behind price, other overlays on top. */
   rebuildSeries() {
+    this.hoveredAlertId = null;
+    this.priceAxisActions?.close();
+    this.shiftMeasure?.cancel();
     this.rebuilding = true;
     try {
       for (const entry of [...this.live.values()]) this.removeIndicatorSeries(entry);
@@ -1327,6 +1425,7 @@ export class ChartView {
   }
 
   setLogScale(on) {
+    this.priceAxisActions?.close();
     this.state.logScale = on;
     this.applyScaleMode();
     this.hooks.onChange?.(this);
@@ -1369,6 +1468,17 @@ export class ChartView {
     this.hooks.onChange?.(this);
   }
 
+  /** Replaces every indicator and strategy at once (an indicator template, #43). */
+  setIndicators(indicators, activeStrategy = null) {
+    if (settings.view === this) closeSettings();
+    const s = normalizeChartState({ indicators });
+    this.state.indicators = s.indicators;
+    this.state.activeStrategy = s.indicators.some((i) => i.id === activeStrategy) ? activeStrategy : null;
+    this.rebuildSeries();
+    this.applyStrategyFocus();
+    this.hooks.onChange?.(this);
+  }
+
   removeIndicator(id) {
     const entry = this.live.get(id);
     if (!entry) return;
@@ -1381,7 +1491,7 @@ export class ChartView {
     this.hooks.onChange?.(this);
   }
 
-  setTool(tool) { this.drawings.setTool(tool); }
+  setTool(tool) { this.priceAxisActions?.close(); this.shiftMeasure.cancel(); this.drawings.setTool(tool); }
   cancelDrawing() { return this.drawings.cancel(); }
   deleteSelectedDrawing() { return this.drawings.deleteSelected(); }
   duplicateSelectedDrawing() { return this.drawings.duplicateSelected(); }
@@ -1389,7 +1499,7 @@ export class ChartView {
   redoDrawing() { return this.drawings.redo(); }
   clearDrawings() { this.drawings.clearAll(); }
 
-  setActive(on) { this.el.classList.toggle('active', on); }
+  setActive(on) { if (!on) this.priceAxisActions?.close(); this.el.classList.toggle('active', on); }
 
   /** Shows a crosshair at the given UTC time (from another chart), or hides it. */
   showCrosshairAt(utc) {
@@ -1417,10 +1527,16 @@ export class ChartView {
   applyAlertLines() {
     if (!this.main) return;
     for (const l of this.alertLines) { try { this.main.removePriceLine(l); } catch { /* gone */ } }
+    // Dense 1px dots merge visually at fractional DPI and under the hover guide.
+    // Keep the saved "dotted" id, but render separated, two-pixel dots for clear price levels.
+    const styles = { solid: LWC.LineStyle.Solid, dashed: LWC.LineStyle.Dashed, dotted: LWC.LineStyle.SparseDotted };
     this.alertLines = this.alertList
       .filter((a) => a.active && a.symbol === this.state.symbol)
-      .map((a) => this.main.createPriceLine({
-        price: a.price, color: '#FF9800', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: t('chart.alertLine'),
+      .map((a) => ({ alert: a, line: alertLineStyle(a.line) }))
+      .filter(({ line }) => line.visible)
+      .map(({ alert, line }) => this.main.createPriceLine({
+        id: `${ALERT_LINE_ID_PREFIX}${alert.id}`, price: alert.price, color: line.color, lineWidth: line.style === 'dotted' ? 2 : 1,
+        lineStyle: styles[line.style], axisLabelVisible: true, title: t('chart.alertLine'),
       }));
   }
 
@@ -1483,6 +1599,8 @@ export class ChartView {
   }
 
   destroy() {
+    this.priceAxisActions?.destroy();
+    this.shiftMeasure.destroy();
     this.destroyed = true;
     clearInterval(this.replay?.timer);
     VIEWS.delete(this);
@@ -1494,6 +1612,7 @@ export class ChartView {
     clearTimeout(this.flushTimer);
     this.resizeObserver.disconnect();
     if (settings.view === this) closeSettings();
+    if (drawTpl.view === this) { closeDrawTemplates(); drawTpl.view = null; }
     // A live chart usually has a redraw queued for the next frame, and disposing it under that
     // redraw throws "Object is disposed" (seen when going from 8 charts to 1). Detach it now and
     // dispose it two frames later, after any queued redraw has run.
@@ -1596,6 +1715,9 @@ export class ChartView {
   }
 
   async load() {
+    this.hoveredAlertId = null;
+    this.priceAxisActions?.close();
+    this.shiftMeasure.cancel();
     const gen = ++this.loadGen;
     this.pauseReplay();
     this.feed?.close();
@@ -1995,6 +2117,8 @@ export class ChartView {
 
   /** Shows every loaded candle and lets the user click where the replay should start. */
   startReplayPick() {
+    this.priceAxisActions?.close();
+    this.shiftMeasure.cancel();
     if (!this.bars.length || !this.feed) return false;
     this.pauseReplay();
     if (this.replay) { this.bars = this.replay.all.slice(); this.renderAll(false); }

@@ -2,6 +2,7 @@
 
 import { t } from './i18n.js';
 import { SESSION_COLORS, SESSION_ALPHA, sessionRuns } from './ext-hours.js';
+import { multiEnd } from './timeframes.js';
 
 const DAY = 86400;
 
@@ -172,7 +173,8 @@ export class Countdown {
     let remaining = -1;
     if (show) {
       let end = last.time + tf.sec;
-      if (tf.id === '1M') {
+      if (tf.daily && tf.n > 1) end = multiEnd(last.time, tf);
+      else if (tf.id === '1M') {
         const d = new Date(last.time * 1000);
         end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
       }

@@ -142,10 +142,11 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const POINT_KEYS = ['p1', 'p2', 'p3'];
 
 export class DrawingLayer {
-  constructor({ formatPrice, onToolChange, onSelect, theme }) {
+  constructor({ formatPrice, onToolChange, onSelect, onHistoryChange, theme }) {
     this.formatPrice = formatPrice;
     this.onToolChange = onToolChange;
     this.onSelect = onSelect;
+    this.onHistoryChange = onHistoryChange;
     this.theme = theme || { bg: '#0F1012', text: '#D9D5CD' };
     this.items = [];
     this.pending = null;
@@ -158,6 +159,8 @@ export class DrawingLayer {
     this.series = null;
     this.drag = null;
     this._histories = new Map(); // symbol → { undo, redo, last, mark, at }: see _changed
+    this.erasing = false;
+    this._eraseMark = null;
     const saved = settings.get('magnet', 'off');
     this.magnet = MAGNET_MODES.includes(saved) ? saved : 'off';
     this.symbolSize = sizeStore.load();
@@ -255,6 +258,7 @@ export class DrawingLayer {
     this.tool = tool;
     this.pending = null;
     if (tool !== 'cursor') this.select(null);
+    this.onHistoryChange?.();
     this._request?.();
   }
 
@@ -348,11 +352,35 @@ export class DrawingLayer {
   }
 
   deleteSelected() {
-    if (!this.selectedId) return false;
-    this.items = this.items.filter((d) => d.id !== this.selectedId);
-    this.select(null);
-    this._changed(true);
+    return this.remove(this.selectedId);
+  }
+
+  remove(id, mark = null) {
+    if (!id || (id !== this.selectedId && !this.items.some((d) => d.id === id))) return false;
+    this.items = this.items.filter((d) => d.id !== id);
+    if (this.selectedId === id) this.select(null);
+    this._changed(true, mark);
     return true;
+  }
+
+  beginErase() {
+    this.erasing = true;
+    this._eraseMark = Symbol('erase');
+  }
+
+  endErase() {
+    const h = this._histories.get(this.key);
+    if (h?.mark === this._eraseMark) h.mark = null;
+    this._eraseMark = null;
+    this.erasing = false;
+  }
+
+  /** Erase only the topmost eligible manual drawing; use the same geometry and save path as Delete. */
+  eraseAt(x, y, seen) {
+    const id = this.hitTest(x, y, { topmost: true, boxMargin: HIT_PX, filter: (d) => !d.locked && !seen?.has(d.id) });
+    if (!this.remove(id, this._eraseMark)) return null;
+    seen?.add(id);
+    return id;
   }
 
   clearAll() {
@@ -360,6 +388,14 @@ export class DrawingLayer {
     this.pending = null;
     this.select(null);
     this._changed(true);
+  }
+
+  get canUndo() {
+    return !this.drag && (!!this.pending || (!!this.key && !!this._histories.get(this.key)?.undo.length));
+  }
+
+  get canRedo() {
+    return !this.drag && !this.pending && !!this.key && !!this._histories.get(this.key)?.redo.length;
   }
 
   /** Takes back the last change to this chart's drawings (Ctrl+Z). A drawing being placed is dropped first. */
@@ -406,7 +442,7 @@ export class DrawingLayer {
     if (save && this.key) {
       const h = this._history(), now = snapshot(this.items);
       if (h.last != null && now !== h.last) {
-        if (!(mark && mark === h.mark && Date.now() - h.at < COALESCE_MS)) {
+        if (!(mark && mark === h.mark && (mark === this._eraseMark || Date.now() - h.at < COALESCE_MS))) {
           h.undo.push(h.last);
           if (h.undo.length > HISTORY_MAX) h.undo.shift();
         } else if (h.undo.at(-1) === now) { // the burst ended where it started: nothing to undo
@@ -428,6 +464,7 @@ export class DrawingLayer {
       visible: () => true,
       tickVisible: () => true,
     }));
+    this.onHistoryChange?.();
     this._request?.();
   }
 
@@ -435,6 +472,7 @@ export class DrawingLayer {
     this.tool = 'cursor';
     this._setHint(null);
     this.onToolChange?.('cursor');
+    this.onHistoryChange?.();
     this._request?.();
   }
 
@@ -571,6 +609,7 @@ export class DrawingLayer {
   // --- creating drawings ----------------------------------------------------------
   /** Returns true when the click was used by the drawing layer. */
   handleClick(param) {
+    if (this.erasing) return false;
     if (this.tool === 'cursor') {
       if (!param.point) return false;
       const hit = this.hitTest(param.point.x, param.point.y);
@@ -597,6 +636,7 @@ export class DrawingLayer {
     if (!this.pending) {
       this.pending = { id: crypto.randomUUID(), type: this.tool, p1: p, p2: { ...p }, color: spec.color, step: 1, ...templates.newStyle(this.tool) };
       if (this.tool === 'channel') this.pending.p3 = { ...p };
+      this.onHistoryChange?.();
       this._request?.();
       return true;
     }
@@ -625,6 +665,7 @@ export class DrawingLayer {
   }
 
   handleMove(param) {
+    if (this.erasing) return;
     if (!param.point) { this._setHint(null); return; }
     this._lastXY = { x: param.point.x, y: param.point.y };
     if (this.drag) return; // dragMove owns the pointer while a drawing is being dragged
@@ -676,7 +717,11 @@ export class DrawingLayer {
     const sel = this.selected;
     if (sel && !sel.locked) {
       const h = this._handles(sel).find(([, hx, hy]) => Math.hypot(hx - x, hy - y) <= HANDLE_PX);
-      if (h) { this.drag = { item: sel, handle: h[0], start: this._point(x, y, false), orig: clone(sel) }; return !!this.drag.start; }
+      if (h) {
+        this.drag = { item: sel, handle: h[0], start: this._point(x, y, false), orig: clone(sel) };
+        this.onHistoryChange?.();
+        return !!this.drag.start;
+      }
     }
     const id = this.hitTest(x, y);
     if (!id) return false;
@@ -684,6 +729,7 @@ export class DrawingLayer {
     const item = this.selected;
     if (item.locked) return false; // selected, but it stays where it is
     this.drag = { item, handle: 'body', start: this._point(x, y, false), orig: clone(item) };
+    this.onHistoryChange?.();
     return !!this.drag.start;
   }
 
@@ -722,17 +768,18 @@ export class DrawingLayer {
     this.onSelect?.(this.selected);
   }
 
-  hitTest(x, y) {
+  hitTest(x, y, { filter, topmost = false, boxMargin = 0 } = {}) {
     if (!this.series || !this.chart) return null;
     let best = null, bestD = HIT_PX;
     for (const d of this.items) {
-      const dist = this._distance(d, x, y);
-      if (dist != null && dist <= bestD) { best = d.id; bestD = dist; }
+      if (filter && !filter(d)) continue;
+      const dist = this._distance(d, x, y, boxMargin);
+      if (dist != null && dist <= (topmost ? HIT_PX : bestD)) { best = d.id; bestD = dist; }
     }
     return best;
   }
 
-  _distance(d, x, y) {
+  _distance(d, x, y, boxMargin = 0) {
     if (d.type === 'vprofile') {
       const cfg = vpOf(d), profile = this._vp(d, cfg);
       const a = this._x(d.p1.time), b = this._x(d.p2.time);
@@ -758,7 +805,7 @@ export class DrawingLayer {
     const x1 = this._x(d.p1.time), y1 = this._y(d.p1.price);
     const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
     if (y1 == null) return null;
-    const inBox = (ax, ay, bx, by) => x >= Math.min(ax, bx) && x <= Math.max(ax, bx) && y >= Math.min(ay, by) && y <= Math.max(ay, by);
+    const inBox = (ax, ay, bx, by) => x >= Math.min(ax, bx) - boxMargin && x <= Math.max(ax, bx) + boxMargin && y >= Math.min(ay, by) - boxMargin && y <= Math.max(ay, by) + boxMargin;
     switch (d.type) {
       case 'hline': return Math.abs(y - y1);
       case 'hray': return x1 != null && x >= x1 - HIT_PX ? Math.abs(y - y1) : null;

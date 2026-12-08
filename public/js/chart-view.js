@@ -400,6 +400,7 @@ export class ChartView {
       formatPrice: (v) => this.formatPrice(v),
       onToolChange: (t) => this.hooks.onToolChange?.(this, t),
       onSelect: (d) => this.showDrawBar(d),
+      onHistoryChange: () => this.hooks.onDrawingHistory?.(this),
       theme: { bg: THEMES[currentTheme].bg, text: THEMES[currentTheme].strong },
     });
     this.countdown = new Countdown(this, { up: CANDLES.up, down: CANDLES.down });
@@ -484,6 +485,13 @@ export class ChartView {
     const y = e.clientY - paneEl.getBoundingClientRect().top;
     if (!allowOutside && !(x >= 0 && x <= this.chart.timeScale().width() && y >= 0 && y <= pane.getHeight())) return null;
     return { x, y };
+  }
+
+  middleEraseTarget(e, hit) {
+    if (!this.chartEl.contains(hit)) return null;
+    const pane = this.chart.panes()[0]?.getHTMLElement();
+    const point = !this.replayPick && !this.drag && pane?.contains(hit) ? this.paneCoords(e) : null;
+    return { layer: this.drawings, host: this.chartEl, point };
   }
 
   // --- events ----------------------------------------------------------------

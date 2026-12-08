@@ -1,7 +1,9 @@
 // Drawing tools: Shift snaps lines to horizontal (0°) while placing or dragging, and the magnet
 // snaps drawing points to a bar's open, high, low or close. Run: node test/drawings.test.mjs
 import assert from 'node:assert/strict';
-import { DrawingLayer, MAGNET_MODES, SYMBOL_SIZE, TOOLS, anchoredVwap, isSymbol } from '../public/js/drawings.js';
+import { DrawingLayer, MAGNET_MODES, SYMBOL_SIZE, TOOLS, anchoredVwap, anchoredVwapDeviation, isSymbol } from '../public/js/drawings.js';
+import { avwapOf, AVWAP_DEFAULTS } from '../public/js/avwap-settings.js';
+import { vwapBands } from '../public/js/indicators.js';
 
 let n = 0;
 const ok = (name, fn) => { fn(); n++; console.log(`  ok ${name}`); };
@@ -245,6 +247,49 @@ ok('anchored VWAP: volume-weighted typical price from the anchor on; equal weigh
   assert.deepEqual(anchoredVwap(bars, 5), []);
 });
 
+ok('anchored VWAP deviation is volume-weighted, non-negative and guards zero volume', () => {
+  const bars = [
+    { time: 0, high: 12, low: 8, close: 10, volume: 100 },
+    { time: 1, high: 24, low: 18, close: 21, volume: 300 },
+    { time: 2, high: 30, low: 30, close: 30, volume: 0 },
+  ];
+  const { values, dev } = anchoredVwapDeviation(bars, 0);
+  assert.deepEqual(values, anchoredVwap(bars, 0), 'mean is unchanged');
+  assert.ok(dev.every((v) => Number.isFinite(v) && v >= 0), 'finite, non-negative deviations');
+  assert.ok(dev[1] > dev[0], 'the wider second bar widened the distribution');
+  assert.equal(dev.length, bars.length, 'one deviation per bar from the anchor');
+
+  const none = anchoredVwapDeviation(bars.map((b) => ({ ...b, volume: 0 })), 0);
+  assert.deepEqual(none.values, anchoredVwap(bars.map((b) => ({ ...b, volume: 0 })), 0));
+  assert.equal(none.dev.length, 3, 'one deviation per bar, no NaN');
+  assert.equal(none.dev[0], 0, 'no spread at the anchor');
+  assert.ok(none.dev.every((v) => Number.isFinite(v) && v >= 0));
+  assert.ok(none.dev[2] > none.dev[1], 'equal unit weights still widen as bars arrive');
+  assert.deepEqual(anchoredVwapDeviation(bars, 5), { values: [], dev: [] });
+});
+
+ok('anchored deviation matches vwapBands for a single-day series', () => {
+  const bars = [0, 1, 2, 3].map((i) => ({ time: i * 3600, high: 102 + i, low: 98 + i, close: 100 + i, volume: 100 + i * 50 }));
+  const { dev } = anchoredVwapDeviation(bars, 0);
+  const ref = vwapBands(bars);
+  for (let i = 0; i < bars.length; i++) assert.ok(Math.abs(dev[i] - ref.dev[i]) < 1e-9, `${i}: ${dev[i]} vs ${ref.dev[i]}`);
+});
+
+ok('AVWAP settings default to no bands so existing drawings are unchanged', () => {
+  assert.deepEqual(avwapOf({}), AVWAP_DEFAULTS);
+  assert.deepEqual(avwapOf({ avwap: { multiples: [1] } }).multiples, [1]);
+});
+
+ok('AVWAP settings normalise multiples, colours and fill', () => {
+  const cfg = avwapOf({ avwap: {
+    multiples: [3, 1, 2, 2, 9, '1'], color: 'red', fill: 'yes',
+  } });
+  assert.deepEqual(cfg.multiples, [1, 2, 3], 'deduped, filtered and sorted');
+  assert.equal(cfg.color, AVWAP_DEFAULTS.color, 'bad colour falls back');
+  assert.equal(cfg.fill, true, 'bad fill falls back');
+  assert.equal(avwapOf({ avwap: { color: '#aBcDeF', fill: false } }).color, '#aBcDeF');
+});
+
 ok('anchored VWAP drawing: one click anchors it at that bar; it can be picked up on its line, not off it', () => {
   const l = makeLayer(); // every bar's typical price: (60 + 40 + 55) / 3
   l.setTool('avwap');
@@ -263,6 +308,76 @@ ok('anchored VWAP drawing: one click anchors it at that bar; it can be picked up
   const [[name, hx, hy]] = l._handles(d);
   assert.deepEqual([name, hx, Math.round(hy)], ['p1', 300, Math.round(y)]);
   assert.ok(!Object.keys(d).some((k) => k.startsWith('_vwap')), 'the cache is not saved with the drawing');
+});
+
+ok('AVWAP band arrays are cached by settings and anchor, and legacy drawings have none', () => {
+  const l = makeLayer();
+  l.setTool('avwap');
+  l.handleClick({ point: { x: 300, y: 200 } });
+  const d = l.items.at(-1);
+  assert.deepEqual(l._vwap(d).bands, {}, 'no bands by default');
+  d.avwap = { multiples: [1, 2] };
+  const a = l._vwap(d);
+  assert.ok(a.bands[1] && a.bands[2] && !a.bands[3]);
+  assert.equal(a.bands[1].upper.length, a.values.length);
+  for (let i = 0; i < a.values.length; i++) {
+    assert.ok(Math.abs(a.bands[1].upper[i] - (a.values[i] + a.dev[i])) < 1e-9);
+    assert.ok(Math.abs(a.bands[1].lower[i] - (a.values[i] - a.dev[i])) < 1e-9);
+  }
+  d.avwap = { multiples: [3] };
+  assert.ok(l._vwap(d).bands[3], 'changing settings invalidates the cache');
+  d.avwap = { multiples: [3] };
+  l.setBars(l.bars.slice(1));
+  assert.equal(l._vwap(d).from, 29, 'new bars still invalidate the cache');
+});
+
+ok('a tick that mutates bars in place still invalidates the AVWAP band cache', () => {
+  const l = makeLayer();
+  const last = l.bars[l.bars.length - 1];
+  last.high = 100; // give the last bar a different typical price so volume can affect dev
+  l.setTool('avwap');
+  l.handleClick({ point: { x: 300, y: 200 } });
+  const d = l.items.at(-1);
+  d.avwap = { multiples: [1] };
+  const before = l._vwap(d).bands[1].upper.slice();
+  const close = last.close;
+  last.volume = 999999;
+  assert.equal(last.close, close, 'the close is unchanged');
+  l.setBars(l.bars); // same array identity, same first/last time, same last close
+  const after = l._vwap(d).bands[1].upper;
+  assert.notDeepEqual(after, before, 'volume alone invalidates the cached bands');
+});
+
+ok('AVWAP bands paint only enabled multiples and do not become hit targets', () => {
+  const l = makeLayer();
+  l.setTool('avwap');
+  l.handleClick({ point: { x: 300, y: 200 } });
+  const d = l.items.at(-1);
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  d.avwap = { multiples: [1, 3], color: '#123456', fill: true };
+  d.labels = false; // avoid the VWAP label's background fill skewing the fill count
+  const { ctx, calls } = recorder();
+  l._drawItem(ctx, d, { width: 800, height: 400 }, false);
+  const fills = calls.filter((c) => c[0] === 'fill').length;
+  const strokeStyles = calls.filter((c) => c[0] === 'set' && c[1] === 'strokeStyle');
+  assert.equal(fills, 2, 'one fill per enabled multiple');
+  assert.equal(strokeStyles.length, 3, 'global style plus one per enabled multiple');
+  assert.ok(strokeStyles.some((c) => c[2] === 'rgba(18,52,86,0.75)'), 'multiple 1 line alpha used');
+  assert.ok(strokeStyles.some((c) => c[2] === 'rgba(18,52,86,0.4)'), 'multiple 3 line alpha used');
+  assert.ok(calls.some((c) => c[0] === 'set' && String(c[2]).includes('18,52,86')), 'band colour used');
+  assert.ok(calls.some((c) => c[0] === 'save') && calls.some((c) => c[0] === 'restore'), 'canvas state restored');
+  const lastRestore = calls.findLastIndex((c) => c[0] === 'restore');
+  const lastStroke = calls.findLastIndex((c) => c[0] === 'stroke');
+  assert.ok(lastRestore < lastStroke, 'restore happens before the main VWAP line is stroked');
+  assert.ok(!calls.slice(lastRestore + 1, lastStroke).some((c) => c[0] === 'set' && ['strokeStyle', 'lineWidth', 'setLineDash'].includes(c[1])), 'no band style leaks into the main line');
+  delete d.avwap; // a drawing saved before the feature has no settings
+  const legacy = recorder();
+  l._drawItem(legacy.ctx, d, { width: 800, height: 400 }, false);
+  assert.equal(legacy.calls.filter((c) => c[0] === 'fill').length, 0, 'legacy drawings paint no bands');
+  const loose = makeLayer();
+  loose.setTool('avwap'); loose.handleClick({ point: { x: 300, y: 200 } });
+  const av = loose.items.at(-1); av.avwap = { multiples: [1] };
+  assert.equal(loose.hitTest(500, 100), null, 'the upper band is not a hit target');
 });
 
 // --- arrow symbols -------------------------------------------------------------------------
@@ -567,6 +682,202 @@ ok('undo / redo: the history keeps the last 100 steps', () => {
   while (l.undo()) steps++;
   assert.equal(steps, 100);
   assert.equal(l.items.length, 5);
+});
+
+ok('volume profile is a two-point drawing tool', () => {
+  assert.equal(TOOLS.vprofile.points, 2);
+  assert.ok(TOOLS.vprofile.color.startsWith('#'));
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  assert.equal(d.type, 'vprofile');
+  assert.equal(d.p1.time, l.bars[10].time);
+  assert.equal(d.p2.time, l.bars[50].time);
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const vp = l._vp(d);
+  assert.ok(vp.points.length > 0);
+  assert.equal(vp.total, 41 * 100); // bars 10..50 inclusive, all with volume 100
+});
+
+ok('a volume profile paints its range, histogram and value-area levels', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const { ctx, calls } = recorder();
+  const target = {
+    useMediaCoordinateSpace: (fn) => fn({ context: ctx, mediaSize: { width: 800, height: 400 } }),
+    useBitmapCoordinateSpace: (fn) => fn({ context: ctx, horizontalPixelRatio: 1, verticalPixelRatio: 1 }),
+  };
+  l._draw(target);
+  const rects = calls.filter((c) => c[0] === 'fillRect');
+  assert.ok(rects.length > 2, `only ${rects.length} rectangles`);
+  assert.ok(calls.some((c) => c[0] === 'set' && c[1] === 'fillStyle'), 'no fill color set');
+  assert.ok(calls.some((c) => c[0] === 'fillText' && String(c[1]).startsWith('POC')), 'no POC label');
+  assert.ok(l.hitTest(450, 500), 'the bars can be selected');
+  assert.equal(l.hitTest(300, 500), null, 'the shaded background is not selectable');
+  l.select(d.id);
+  assert.ok(l._handles(d).length === 2, 'both range ends can be dragged');
+});
+
+const vpRects = (layer, d, cfg = {}) => {
+  d.vp = cfg;
+  const { ctx, calls } = recorder();
+  layer._drawVProfile(ctx, d, { context: ctx, horizontalPixelRatio: 1, verticalPixelRatio: 1,
+    bitmapSize: { width: 800, height: 400 } });
+  return { calls, rects: calls.filter((c) => c[0] === 'fillRect').slice(1) };
+};
+
+ok('default placement is right: bins grow leftwards from the end of the selected range', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const { rects } = vpRects(l, d);
+  const x2 = l._x(d.p2.time);
+  assert.ok(rects.length > 2);
+  assert.ok(rects.every((r) => Math.abs(r[1] + r[3] - x2) < 2), 'every bin ends at the range');
+});
+
+ok('placement left grows rightwards from the start of the range', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const { rects } = vpRects(l, d, { placement: 'left' });
+  const x1 = l._x(d.p1.time);
+  assert.ok(rects.every((r) => Math.abs(r[1] - x1) < 2), 'every bin starts at the range');
+});
+
+ok('width is a percentage of the selected range, and colours come from the config', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const { calls, rects } = vpRects(l, d, { width: 20, up: '#123456', down: '#abcdef', box: '#000000' });
+  const range = Math.abs(l._x(d.p2.time) - l._x(d.p1.time));
+  assert.ok(Math.max(...rects.map((r) => r[3])) <= range * 0.21, 'the widest bin fits 20% of the box');
+  assert.ok(calls.some((c) => c[0] === 'set' && String(c[2]).includes('18,52,86')), 'up colour used');
+  assert.ok(calls.some((c) => c[0] === 'set' && String(c[2]).includes('0,0,0')), 'box colour used');
+});
+
+ok('VAH, VAL and POC can each be hidden', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const { calls } = vpRects(l, d, { vah: false, val: false, poc: false });
+  const text = calls.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+  assert.deepEqual(text, []);
+  const shown = vpRects(l, d, {}).calls.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+  assert.equal(shown.length, 3);
+});
+
+ok('POC / VAH / VAL labels sit on the open side, opposite the bars', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const left = l._x(d.p1.time), right = l._x(d.p2.time);
+  const labelsFor = (placement) => vpRects(l, d, { placement }).calls
+    .filter((c) => c[0] === 'fillText').map((c) => c[2]);
+  const toRight = labelsFor('left');
+  assert.equal(toRight.length, 3);
+  assert.ok(toRight.every((x) => x > right), 'placement Left: bars on the left, labels to the right');
+  const toLeft = labelsFor('right');
+  assert.equal(toLeft.length, 3);
+  assert.ok(toLeft.every((x) => x < left), 'placement Right: bars on the right, labels to the left');
+});
+
+ok('ticks-per-row mode derives the bin count from the range and tick size', () => {
+  const l = makeLayer(); // every bar high 60, low 40 → range 20
+  l.tickSize = 0.5;
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  d.vp = { rowMode: 'ticks', ticks: 2 }; // rowHeight = 2 * 0.5 = 1 → 20 rows
+  assert.equal(l._vp(d).points.length, 20);
+  d.vp = { rowMode: 'rows', rows: 8 };
+  assert.equal(l._vp(d).points.length, 8);
+});
+
+const mixedBars = () => ([
+  { time: 0, open: 10, high: 10, low: 10, close: 10, volume: 100 },       // up, bucket 0
+  { time: 1, open: 20, high: 20, low: 18.9, close: 19, volume: 40 },      // down, bucket 1
+  { time: 2, open: 30, high: 30, low: 30, close: 30, volume: 20 },        // up, bucket 2
+  { time: 3, open: 40, high: 40, low: 38.9, close: 39, volume: 10 },      // down, bucket 3
+]);
+
+ok('volume type total draws one bar per row; up/down draws two', () => {
+  const l = makeLayer();
+  l.setBars(mixedBars());
+  const d = place(l, 'vprofile', { x: 0, y: 300 }, { x: 30, y: 150 });
+  const total = vpRects(l, d, { rows: 4, volume: 'total' });
+  assert.equal(total.rects.length, 4, 'total: one segment per non-empty row');
+  const updown = vpRects(l, d, { rows: 4, volume: 'updown' });
+  assert.equal(updown.rects.length, 4, 'up/down: one up or down segment per non-empty row');
+});
+
+ok('each level line uses its own configured colour', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const { calls } = vpRects(l, d, { pocColor: '#112233', vahColor: '#445566', valColor: '#778899', up: '#abcdef' });
+  const strokes = calls.filter((c) => c[0] === 'set' && c[1] === 'strokeStyle').map((c) => c[2]);
+  assert.ok(strokes.includes('rgba(17,34,51,1)') || strokes.includes('#112233'), `POC colour missing from ${strokes}`);
+  assert.ok(strokes.includes('rgba(68,85,102,1)') || strokes.includes('#445566'), `VAH colour missing from ${strokes}`);
+  assert.ok(strokes.includes('rgba(119,136,153,1)') || strokes.includes('#778899'), `VAL colour missing from ${strokes}`);
+  assert.ok(!strokes.some((c) => String(c).includes('171,205,239')), 'the volume colour must not leak into a level line');
+});
+
+ok('a profile is selected only on its bars, not on the shaded background', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  d.vp = { placement: 'right', width: 30 }; // strip is the right 30%: x 380..500
+  assert.ok(l.hitTest(450, 500), 'clicking on a histogram bar selects it');
+  assert.equal(l.hitTest(200, 500), null, 'clicking the shaded background does not');
+  assert.equal(l.hitTest(450, 200), null, 'clicking above the profile does not');
+  assert.equal(l.hitTest(700, 500), null, 'clicking outside the range does not');
+  d.vp = { placement: 'left', width: 30 }; // strip is the left 30%: x 100..220
+  assert.ok(l.hitTest(150, 500), 'left placement: the strip is on the left');
+  assert.equal(l.hitTest(450, 500), null, 'left placement: the right side is background');
+});
+
+ok('volume-profile level labels are placed in bitmap space (HiDPI-correct)', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  d.vp = { placement: 'right' };
+  const left = l._x(d.p1.time);
+  const { ctx, calls } = recorder();
+  l._drawVProfile(ctx, d, { context: ctx, horizontalPixelRatio: 2, verticalPixelRatio: 2,
+    bitmapSize: { width: 1600, height: 800 } });
+  const labels = calls.filter((c) => c[0] === 'fillText').map((c) => c[2]);
+  assert.ok(labels.length === 3);
+  assert.ok(labels.every((x) => Math.abs(x - (left - 5) * 2) < 1e-6), `labels at ${labels}, expected ${(left - 5) * 2}`);
+});
+
+ok('a past-ending profile reuses its cache on a tick; one reaching the last bar recomputes', () => {
+  const l = makeLayer();
+  const d = place(l, 'vprofile', { x: 100, y: 300 }, { x: 500, y: 150 });
+  l.setBars(l.bars.map((b) => ({ ...b, volume: 100 })));
+  const past = place(l, 'vprofile', { x: 100, y: 300 }, { x: 300, y: 150 }); // ends before the last bar
+  const firstPast = l._vp(past);
+  l.bars[l.bars.length - 1].volume = 999999; // a tick on the newest bar
+  l.setBars(l.bars);
+  assert.equal(l._vp(past), firstPast, 'a range ending in the past must not recompute on a tick');
+  const reaches = place(l, 'vprofile', { x: 100, y: 300 }, { x: 1000, y: 150 }); // reaches the last bar
+  const firstReach = l._vp(reaches);
+  l.bars[l.bars.length - 1].volume = 555555;
+  l.setBars(l.bars);
+  assert.notEqual(l._vp(reaches), firstReach, 'a range reaching the last bar recomputes on a tick');
+});
+
+ok('AVWAP bands recompute on a tick but reuse the cache when bars are unchanged', () => {
+  const l = makeLayer();
+  l.setBars(l.bars.map((b, i) => ({ ...b, volume: 100, high: 60 + (i % 3) })));
+  l.setTool('avwap');
+  l.handleClick({ point: { x: 300, y: 200 } });
+  const d = l.items.at(-1);
+  d.avwap = { multiples: [1] };
+  const first = l._vwap(d);
+  l.setBars(l.bars); // same array, nothing changed (e.g. a theme/legend redraw)
+  assert.equal(l._vwap(d), first, 'an unchanged setBars must reuse the cached bands');
+  l.bars[l.bars.length - 1].volume = 999999; // an in-place tick on the last bar
+  l.setBars(l.bars);
+  assert.notEqual(l._vwap(d), first, 'a last-bar tick must recompute');
 });
 
 ok('the tools are registered', () => {

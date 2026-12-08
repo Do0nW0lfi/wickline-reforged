@@ -1,106 +1,143 @@
-// Fixed range volume profile: how much was traded at each price between two bars.
-//
-// The price range of the bars from `from` to `to` is cut into `rows` equal rows. Each bar's volume is spread over
-// the rows its high-low range covers, in proportion to the overlap (a bar with no range puts all of it in one
-// row). A bar that closed at or above its open counts as up volume, the others as down volume. Bars without volume
-// (forex, indices) count 1 each, so the profile then shows where time was spent.
-//   POC: the row with the most volume (when several tie: the one nearest the middle of the range).
-//   Value area: the rows around the POC that hold `va` percent of the volume. Starting at the POC it takes
-//   the two rows above or the two below, whichever have more volume (the usual way markets profiles do it).
-// Pure functions, covered by test/volume-profile.test.mjs; drawings.js draws the result.
+// Fixed-range volume profile: the pure math, shared by the drawing renderer and the tests.
+// The renderer is modelled on the approach in TradingView's Apache-2.0 volume-profile plugin
+// example (bitmap coordinate space for crisp bars); the code here is original, and the profile
+// data is computed from the chart's bars (the example only draws data handed to it).
 
-export const VP_LIMITS = { rows: [4, 200], va: [10, 100], width: [10, 100] };
-export const VP_DEFAULTS = {
-  rows: 24, va: 70, side: 'left', width: 70, mode: 'updown',
-  up: '#4FA3F7', down: '#E8A33D', poc: true, pocColor: '#EC5246', vaLines: true,
-};
-export const VP_MODES = ['updown', 'total'];
-export const VP_SIDES = ['left', 'right'];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
-const clampInt = (v, [lo, hi], fallback) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.max(lo, Math.min(hi, Math.round(Number(v)))) : fallback);
-
-/** The settings of a volume profile drawing (`d.vp`), complete and valid; anything missing or wrong is the default. */
-export function vpOf(d) {
-  const s = d?.vp && typeof d.vp === 'object' ? d.vp : {};
-  return {
-    rows: clampInt(s.rows, VP_LIMITS.rows, VP_DEFAULTS.rows),
-    va: clampInt(s.va, VP_LIMITS.va, VP_DEFAULTS.va),
-    side: VP_SIDES.includes(s.side) ? s.side : VP_DEFAULTS.side,
-    width: clampInt(s.width, VP_LIMITS.width, VP_DEFAULTS.width),
-    mode: VP_MODES.includes(s.mode) ? s.mode : VP_DEFAULTS.mode,
-    up: isColor(s.up) ? s.up : VP_DEFAULTS.up,
-    down: isColor(s.down) ? s.down : VP_DEFAULTS.down,
-    poc: typeof s.poc === 'boolean' ? s.poc : VP_DEFAULTS.poc,
-    pocColor: isColor(s.pocColor) ? s.pocColor : VP_DEFAULTS.pocColor,
-    vaLines: typeof s.vaLines === 'boolean' ? s.vaLines : VP_DEFAULTS.vaLines,
-  };
+// Standard normal CDF (Abramowitz & Stegun 7.1.26, error < 1e-7). The repo has a more precise
+// normCdf in lib/options.mjs, but that is server-only; this copy keeps the browser module standalone.
+function normCdf(x) {
+  const z = Math.abs(x), t = 1 / (1 + 0.2316419 * z);
+  const p = t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  const cdf = 1 - (Math.exp(-z * z / 2) * p) / Math.sqrt(2 * Math.PI);
+  return x >= 0 ? cdf : 1 - cdf;
 }
 
-/** The settings with one changed (and made valid). */
-export const setVpOption = (cfg, key, value) => vpOf({ vp: { ...cfg, [key]: value } });
+/** A profile drawing's settings, kept in `d.vp` (the same shape fib.js uses for `d.fib`). */
+export const VP_DEFAULTS = {
+  placement: 'right', width: 30,
+  rowMode: 'rows', rows: 50, ticks: 1, volume: 'updown', vaPercent: 70, distribution: 'uniform',
+  vah: true, val: true, poc: true, pocColor: '#4FA3F7', vahColor: '#26A69A', valColor: '#EF5350',
+  up: '#34B886', down: '#EC5246', vaUp: '#26A69A', vaDown: '#EF5350', box: '#8E8A82',
+};
+
+const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+const clampInt = (v, lo, hi) => clamp(Math.round(v), lo, hi);
+
+/** Complete, safe settings for a saved drawing: anything missing or junk falls back to the default. */
+export function vpOf(d) {
+  const saved = d?.vp && typeof d.vp === 'object' ? d.vp : {};
+  const cfg = {};
+  cfg.width = Number.isFinite(saved.width) ? clampInt(saved.width, 1, 100) : VP_DEFAULTS.width;
+  cfg.rows = Number.isFinite(saved.rows) ? clampInt(saved.rows, 1, 500) : VP_DEFAULTS.rows;
+  cfg.ticks = Number.isFinite(saved.ticks) ? clampInt(saved.ticks, 1, 500) : VP_DEFAULTS.ticks;
+  cfg.vaPercent = Number.isFinite(saved.vaPercent) ? clampInt(saved.vaPercent, 1, 100) : VP_DEFAULTS.vaPercent;
+  cfg.rowMode = saved.rowMode === 'rows' || saved.rowMode === 'ticks' ? saved.rowMode : VP_DEFAULTS.rowMode;
+  cfg.volume = saved.volume === 'total' ? 'total' : 'updown';
+  cfg.distribution = saved.distribution === 'normal' ? 'normal' : 'uniform';
+  for (const key of ['vah', 'val', 'poc']) {
+    cfg[key] = typeof saved[key] === 'boolean' ? saved[key] : VP_DEFAULTS[key];
+  }
+  cfg.placement = saved.placement === 'left' || saved.placement === 'right' ? saved.placement : VP_DEFAULTS.placement;
+  for (const key of ['up', 'down', 'vaUp', 'vaDown', 'box', 'pocColor', 'vahColor', 'valColor']) {
+    cfg[key] = isColor(saved[key]) ? saved[key] : VP_DEFAULTS[key];
+  }
+  return cfg;
+}
 
 /**
- * The profile of bars[from..to] (both included; clipped to the bars): null when there is nothing to show.
- * { low, high, step, rows: [{ lo, hi, up, down, total }] (lowest price first), max, poc, pocPrice,
- *   vaLow, vaHigh (row indexes), val, vah (prices), total, noVolume }
+ * Distribute each bar's volume over price buckets and find POC / value area.
+ * `from` and `to` are bar indexes (inclusive) and may arrive in either order.
+ * Returns null when there are no bars to profile.
+ *
+ * A bar's volume is split by how much of each bucket its high-low range covers; a one-price bar
+ * puts all of its volume in the bucket containing that price. The value area grows from POC one
+ * bucket at a time, always taking the fuller neighbour, until it holds `valueArea` of the volume.
  */
-export function computeProfile(bars, from, to, { rows = VP_DEFAULTS.rows, va = VP_DEFAULTS.va } = {}) {
-  if (!Array.isArray(bars) || !bars.length) return null;
-  const a = Math.max(0, Math.min(from, to));
-  const b = Math.min(bars.length - 1, Math.max(from, to));
-  if (a > b) return null;
-  let low = Infinity, high = -Infinity, anyVolume = false;
-  for (let i = a; i <= b; i++) {
-    const bar = bars[i];
-    if (!Number.isFinite(bar.high) || !Number.isFinite(bar.low)) continue;
-    if (bar.low < low) low = bar.low;
-    if (bar.high > high) high = bar.high;
-    if (bar.volume > 0) anyVolume = true;
-  }
-  if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
-  const n = high > low ? clampInt(rows, VP_LIMITS.rows, VP_DEFAULTS.rows) : 1;
-  const step = high > low ? (high - low) / n : 0;
-  const out = Array.from({ length: n }, (_, k) => ({ lo: low + k * step, hi: low + (k + 1) * step, up: 0, down: 0, total: 0 }));
-  const rowOf = (price) => (step ? Math.max(0, Math.min(n - 1, Math.floor((price - low) / step))) : 0);
+export function volumeProfile(bars, from, to, options = {}) {
+  const first = clamp(Math.floor(Math.min(from, to)), 0, bars.length - 1);
+  const last = clamp(Math.floor(Math.max(from, to)), 0, bars.length - 1);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first || !bars.length) return null;
 
-  for (let i = a; i <= b; i++) {
-    const bar = bars[i];
-    if (!Number.isFinite(bar.high) || !Number.isFinite(bar.low)) continue;
-    const w = anyVolume ? (bar.volume > 0 ? bar.volume : 0) : 1;
-    if (!w) continue;
-    const isUp = bar.close >= bar.open || !Number.isFinite(bar.open);
-    const put = (k, share) => { out[k][isUp ? 'up' : 'down'] += share; out[k].total += share; };
-    const r0 = rowOf(bar.low), r1 = rowOf(bar.high);
-    if (bar.high <= bar.low || r0 === r1) { put(r0, w); continue; }
-    const span = bar.high - bar.low;
-    for (let k = r0; k <= r1; k++) {
-      const overlap = Math.min(bar.high, out[k].hi) - Math.max(bar.low, out[k].lo);
-      if (overlap > 0) put(k, (w * overlap) / span);
+  let min = Infinity, max = -Infinity;
+  for (let i = first; i <= last; i++) {
+    const b = bars[i];
+    if (!b || !Number.isFinite(b.low) || !Number.isFinite(b.high)) continue;
+    min = Math.min(min, b.low, b.high);
+    max = Math.max(max, b.low, b.high);
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+  if (max === min) { // a flat range still gets usable buckets
+    const pad = Math.max(Math.abs(min) * 1e-4, 0.01);
+    min -= pad; max += pad;
+  }
+  // TradingView anchors rows to the tick grid, not the raw data range: align the base down and the
+  // top up to whole ticks so row boundaries fall on round prices.
+  const tick = Number.isFinite(options.tickSize) && options.tickSize > 0 ? options.tickSize : 0;
+  if (tick) {
+    min = Math.floor(min / tick) * tick;
+    max = Math.ceil(max / tick) * tick;
+    if (max === min) max = min + tick;
+  }
+
+  const bins = Number.isFinite(options.rowHeight) && options.rowHeight > 0
+    ? clamp(Math.ceil((max - min) / options.rowHeight), 1, 500)
+    : clamp(Math.floor(options.bins ?? 24), 1, 500);
+  const target = clamp(options.valueArea ?? 0.7, 0.01, 1);
+  const width = (max - min) / bins;
+  const buckets = Array.from({ length: bins }, (_, i) => ({ low: min + i * width, high: min + (i + 1) * width, vol: 0, up: 0, down: 0 }));
+
+  // Feeds for forex/indices often report volume 0. Fall back to one unit per bar (Market Profile's
+  // time-at-price idea, like anchoredVwap) so the profile is still meaningful instead of all-zero.
+  const anyVolume = bars.slice(first, last + 1).some((b) => Number.isFinite(b?.volume) && b.volume > 0);
+  let total = 0;
+  for (let i = first; i <= last; i++) {
+    const b = bars[i];
+    if (!b || !Number.isFinite(b.low) || !Number.isFinite(b.high)) continue;
+    const w = anyVolume ? (Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0) : 1;
+    if (w <= 0) continue;
+    const lo = Math.min(b.low, b.high), hi = Math.max(b.low, b.high);
+    const side = b.close >= b.open ? 'up' : 'down';
+    total += w;
+    if (hi === lo) {
+      const bucket = buckets[clamp(Math.floor((lo - min) / width), 0, bins - 1)];
+      bucket.vol += w; bucket[side] += w;
+      continue;
+    }
+    for (const bucket of buckets) {
+      const from = Math.max(lo, bucket.low), to = Math.min(hi, bucket.high);
+      const overlap = to - from;
+      if (overlap <= 0) continue;
+      let fraction = overlap / (hi - lo);
+      if (options.distribution === 'normal') {
+        // Assume trades cluster at the bar's midpoint with σ = one sixth of its range (≈ ±3σ spans it).
+        const mean = (lo + hi) / 2, sigma = (hi - lo) / 6;
+        const denom = normCdf(3) - normCdf(-3);
+        const share = (normCdf((to - mean) / sigma) - normCdf((from - mean) / sigma)) / denom;
+        if (Number.isFinite(share) && share >= 0) fraction = share;
+      }
+      const add = w * fraction;
+      bucket.vol += add; bucket[side] += add;
     }
   }
 
-  const total = out.reduce((s, r) => s + r.total, 0);
-  const max = Math.max(...out.map((r) => r.total));
-  // POC: the most volume; ties go to the row nearest the middle.
-  const mid = (n - 1) / 2;
+  const points = buckets.map((b) => ({ price: (b.low + b.high) / 2, vol: b.vol, up: b.up, down: b.down, low: b.low, high: b.high }));
   let poc = 0;
-  for (let k = 1; k < n; k++) {
-    if (out[k].total > out[poc].total || (out[k].total === out[poc].total && Math.abs(k - mid) < Math.abs(poc - mid))) poc = k;
+  for (let i = 1; i < bins; i++) if (buckets[i].vol > buckets[poc].vol) poc = i;
+
+  let left = poc, right = poc, area = buckets[poc].vol;
+  const need = total * target;
+  while (area < need && (left > 0 || right < bins - 1)) {
+    const lv = left > 0 ? buckets[left - 1].vol : -1;
+    const rv = right < bins - 1 ? buckets[right + 1].vol : -1;
+    if (rv > lv) { right++; area += buckets[right].vol; }
+    else if (lv >= 0) { left--; area += buckets[left].vol; }
+    else break;
   }
-  // Value area.
-  const target = (total * clampInt(va, VP_LIMITS.va, VP_DEFAULTS.va)) / 100;
-  let lo = poc, hi = poc, sum = out[poc].total;
-  const at = (k) => (k >= 0 && k < n ? out[k].total : 0);
-  while (sum < target && (lo > 0 || hi < n - 1)) {
-    const canUp = hi < n - 1, canDown = lo > 0;
-    const upSum = at(hi + 1) + at(hi + 2), downSum = at(lo - 1) + at(lo - 2);
-    if (canUp && (!canDown || upSum >= downSum)) { sum += upSum; hi = Math.min(n - 1, hi + 2); } else { sum += downSum; lo = Math.max(0, lo - 2); }
-  }
+
   return {
-    low, high, step, rows: out, max, total, poc,
-    pocPrice: (out[poc].lo + out[poc].hi) / 2,
-    vaLow: lo, vaHigh: hi, val: out[lo].lo, vah: out[hi].hi,
-    noVolume: !anyVolume,
+    points, poc: points[poc].price, val: buckets[left].low, vah: buckets[right].high,
+    total, min, max, width, from: first, to: last, valueArea: area,
   };
 }

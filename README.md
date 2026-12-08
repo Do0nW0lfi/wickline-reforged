@@ -158,10 +158,10 @@ A free, open-source charting platform.
 **Drawing & alerts**
 - **Drawing tools:**
   - **Lines:** trend line, ray, extended line, arrow.
-  - **Levels:** horizontal line, horizontal ray, vertical line, anchored VWAP (the volume-weighted average price from the bar you click on).
-  - **Volume profile (fixed range):** click the start and the end of a stretch of bars (`Alt+P`); the traded volume of those bars is shown as horizontal bars from the edge of the range: up volume (candles that closed higher) and down volume in two colors, or the total. The red line is the **POC** (the price with the most volume), the dashed lines **VAH** and **VAL** are the edges of the **value area** (the prices around the POC that hold 70% of the volume), and the bars inside it are drawn stronger. Drag the two handles to change the range, or the bars to move it. The gear in its toolbar sets the number of rows, the value area percentage, which side the bars grow from, their width, the colors and which lines to show; labels with prices (and EUR) can be switched off like for a position. Charts without volume data (forex, indices) count each bar once, so the profile then shows where time was spent. Works with templates like every other tool.
+  - **Levels:** horizontal line, horizontal ray, vertical line, anchored VWAP (the volume-weighted average price from the bar you click on). An anchored VWAP can also show selectable 1σ/2σ/3σ deviation bands (volume-weighted standard deviation), with its own gear panel.
   - **Shapes & text:** rectangle, parallel channel, text.
   - **Arrow symbols:** up and down arrows with an optional label (a count, a note…) and an adjustable size; the label and the arrow scale together.
+  - **Volume:** fixed-range volume profile — click the start and end bars to see volume by price, with POC and the value area (VAH/VAL). It stays anchored to that range and recalculates if you drag either end. Its gear sets placement (bars grow left or right), width (% of the box), row layout (a fixed number of rows, or ticks per row), volume type (up/down or total), how a bar's volume spreads across rows (uniform, or a normal curve centred in the bar), value-area volume %, the up/down and value-area colors, and which of VAH, VAL, POC to show — each level has its own line-color picker.
   - **Analysis:** Fibonacci retracement, measure, long position, short position (click the entry, then the target; or click twice in one spot for a ready-made one).
 - **Editing:** drag drawings and their handles. Change colors from the drawing's toolbar, and hide the labels of a position or anchored VWAP there too. Duplicate a drawing (`Ctrl+D`), or lock it so it can't be dragged by accident (it can still be edited and deleted).
 - **Undo / redo:** `Ctrl+Z` takes back the last change to a chart's drawings (placing, moving, resizing, restyling, deleting, clearing all), `Ctrl+Y` or `Ctrl+Shift+Z` puts it back. Each chart keeps the last 100 steps per symbol while the app is open.
@@ -321,7 +321,7 @@ A static site can also skip the key by pointing at someone's running server unde
 | `Alt+T` · `Alt+H` · `Alt+V` | Trend line · horizontal line · vertical line |
 | `Alt+R` · `Alt+C` · `Alt+X` | Rectangle · parallel channel · text |
 | `Alt+F` · `Alt+M` · `Alt+W` | Fib retracement · measure · anchored VWAP |
-| `Alt+P` | Fixed range volume profile |
+| `Alt+P` | Fixed-range volume profile |
 | `Alt+↑` · `Alt+↓` | Arrow up · arrow down (type its label right after placing it) |
 | `Shift` (while drawing) | Snap the line you are placing or dragging to 0° |
 | `Alt+Enter` | Maximize / restore the active chart |
@@ -521,6 +521,7 @@ Web app (public/, plain static files), in the window or any browser:
 | `lib/tz.mjs`, `lib/clean-bars.mjs`, `lib/search-aliases.mjs` | Each bar at its own day's exchange offset (daylight saving); cleaning Yahoo's bars (bad prints, forex closes and one-price minutes, stale histories); extra search answers (XAUUSD → gold futures). |
 | `public/js/point-editor.js`, `favorite-tools.js` | A drawing's exact prices, dates and label; favorite drawing tools and their floating bar. |
 | `public/js/drawings.js`, `primitives.js` | Drawing tools, shaded bands and the countdown, drawn through the chart library's plugin API. |
+| `public/js/volume-profile.js` | Fixed-range volume profile: volume by price bucket, point of control and the 70% value area (pure, unit-tested). |
 | `public/js/markets.js`, `market-browser.js`, `quote-list.js`, `watchlist.js`, `watchlists.js`, `side-resize.js`, `alerts.js`, `search.js` | Markets catalog, the fast-scrolling markets list, the watchlist (its order and sections), alerts, symbol search. |
 | `public/js/screener.js`, `heatmap.js`, `news.js` | The Screener, Heatmap (a squarified treemap) and News panels. |
 | `public/js/options.js`, `lib/options.mjs` | The Options panel, and its option chains: Yahoo's and Deribit's in one shape, with Black-Scholes Greeks, implied volatility, expected move, put/call ratios, max pain and unusual activity (pure, unit-tested). |
@@ -602,7 +603,6 @@ On Windows (cmd): `set WICKLINE_SETTINGS_FILE=D:\Daten\wickline-settings.json` a
 
 ## Roadmap ideas
 
-- Visible range and session volume profiles
 - Order flow for crypto (footprint charts, order book depth)
 - Alerts on indicator values and script conditions
 - More drawing tools (Fibonacci extensions, pitchfork, brush)

@@ -1,48 +1,56 @@
-// The settings panel of a volume profile: number of rows, value area, where the bars sit and how wide they are,
-// up/down colors, the POC and value area lines. It only shows and edits; the rules and defaults live in
-// volume-profile.js, and chart-view.js decides where the result is stored (`d.vp`).
+// The settings panel of a fixed-range volume profile: placement, width, what to label and the
+// histogram's colors. It only shows and edits; the defaults and the cleaning of saved values live
+// in volume-profile.js, and chart-view.js stores the result in `d.vp`.
 
 import { t } from './i18n.js';
-import { VP_DEFAULTS, VP_LIMITS, vpOf, setVpOption } from './volume-profile.js';
+import { VP_DEFAULTS, vpOf } from './volume-profile.js';
 
 const panel = { el: null, id: null, cfg: null, onChange: null, onReset: null };
 
-const num = (key, label, [lo, hi], unit = '') => `
-  <label class="pop-field"><span>${t(label)}</span>
-    <span class="vp-num"><input type="number" data-vp="${key}" min="${lo}" max="${hi}" step="1" value="${panel.cfg[key]}">${unit}</span>
-  </label>`;
-const color = (key, label) => `
-  <label class="pop-field"><span>${t(label)}</span><input type="color" data-vp="${key}" value="${panel.cfg[key]}"></label>`;
-const check = (key, label) => `
-  <label class="pop-field"><span>${t(label)}</span><input type="checkbox" data-vp="${key}"${panel.cfg[key] ? ' checked' : ''}></label>`;
-const select = (key, label, options) => `
-  <label class="pop-field"><span>${t(label)}</span>
-    <select data-vp="${key}">${options.map((o) => `<option value="${o}"${panel.cfg[key] === o ? ' selected' : ''}>${t(`vp.${key}.${o}`)}</option>`).join('')}</select>
-  </label>`;
+const field = (label, input) => `<label class="pop-field"><span>${label}</span>${input}</label>`;
+const check = (key, on) => `<input type="checkbox" data-vp="${key}"${on ? ' checked' : ''}>`;
+const color = (key, value) => `<input type="color" data-vp="${key}" value="${value}">`;
+const toggleColor = (label, key, on, colorKey, c) => `<label class="pop-field"><span>${label}</span><span class="vp-line">${check(key, on)}${color(colorKey, c)}</span></label>`;
+const number = (key, min, max) => `<input type="number" data-vp="${key}" min="${min}" max="${max}" step="1">`;
+const select = (key, options, current) => `<select data-vp="${key}">${
+  options.map(([v, label]) => `<option value="${v}"${v === current ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
 
 function render() {
+  const c = panel.cfg;
   panel.el.innerHTML = `
     <div class="pop-title">${t('draw.tool.vprofile')}</div>
-    ${num('rows', 'vp.rows', VP_LIMITS.rows)}
-    ${num('va', 'vp.va', VP_LIMITS.va, '%')}
-    ${select('mode', 'vp.mode', ['updown', 'total'])}
-    ${select('side', 'vp.side', ['left', 'right'])}
-    ${num('width', 'vp.width', VP_LIMITS.width, '%')}
+    ${field(t('vp.placement'), select('placement', [['left', t('vp.left')], ['right', t('vp.right')]], c.placement))}
+    ${field(t('vp.width'), number('width', 1, 100))}
+    ${field(t('vp.rowLayout'), select('rowMode', [['rows', t('vp.numberOfRows')], ['ticks', t('vp.ticksPerRow')]], c.rowMode))}
+    ${c.rowMode === 'rows' ? field(t('vp.numberOfRows'), number('rows', 1, 500)) : ''}
+    ${c.rowMode === 'ticks' ? field(t('vp.ticksPerRow'), number('ticks', 1, 500)) : ''}
+    ${field(t('vp.volume'), select('volume', [['updown', t('vp.upDown')], ['total', t('vp.total')]], c.volume))}
+    ${field(t('vp.distribution'), select('distribution', [['uniform', t('vp.uniform')], ['normal', t('vp.normal')]], c.distribution))}
+    ${field(t('vp.valueAreaVolume'), number('vaPercent', 1, 100))}
     <div class="pop-section"></div>
-    ${color('up', 'vp.upColor')}
-    ${color('down', 'vp.downColor')}
-    ${check('poc', 'vp.poc')}
-    ${color('pocColor', 'vp.pocColor')}
-    ${check('vaLines', 'vp.vaLines')}
+    ${field(t('vp.upVolume'), color('up', c.up))}
+    ${field(t('vp.downVolume'), color('down', c.down))}
+    ${field(t('vp.vaUp'), color('vaUp', c.vaUp))}
+    ${field(t('vp.vaDown'), color('vaDown', c.vaDown))}
+    <div class="pop-section"></div>
+    ${toggleColor(t('draw.vp.vah'), 'vah', c.vah, 'vahColor', c.vahColor)}
+    ${toggleColor(t('draw.vp.val'), 'val', c.val, 'valColor', c.valColor)}
+    ${toggleColor(t('draw.vp.poc'), 'poc', c.poc, 'pocColor', c.pocColor)}
+    <div class="pop-section"></div>
+    ${field(t('vp.box'), color('box', c.box))}
     <div class="pop-actions">
-      <button class="btn-ghost" data-vp-act="reset">${t('common.reset')}</button>
-      <button class="btn-primary" data-vp-act="close">${t('common.done')}</button>
+      <button class="btn-ghost" data-vp="reset">${t('common.reset')}</button>
+      <button class="btn-primary" data-vp="done">${t('common.done')}</button>
     </div>`;
+  panel.el.querySelector('[data-vp="width"]').value = String(c.width);
+  if (c.rowMode === 'rows') panel.el.querySelector('[data-vp="rows"]').value = String(c.rows);
+  else panel.el.querySelector('[data-vp="ticks"]').value = String(c.ticks);
+  panel.el.querySelector('[data-vp="vaPercent"]').value = String(c.vaPercent);
 }
 
-function commit(cfg) {
-  panel.cfg = cfg;
-  panel.onChange?.(cfg);
+function commit(patch) {
+  panel.cfg = vpOf({ vp: { ...panel.cfg, ...patch } });
+  panel.onChange?.(panel.cfg);
 }
 
 function ensurePanel() {
@@ -52,35 +60,43 @@ function ensurePanel() {
   el.hidden = true;
   document.body.append(el);
   panel.el = el;
+
   el.addEventListener('input', (e) => {
-    const k = e.target.dataset?.vp;
-    if (k && e.target.type === 'color') commit(setVpOption(panel.cfg, k, e.target.value));
+    const key = e.target.dataset.vp;
+    if (e.target.type === 'color') commit({ [key]: e.target.value });
   });
   el.addEventListener('change', (e) => {
-    const input = e.target;
-    const k = input.dataset?.vp;
-    if (!k || input.type === 'color') return;
-    const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.value : input.value;
-    commit(setVpOption(panel.cfg, k, value));
-    if (input.type === 'number') input.value = panel.cfg[k]; // shows the value as it was limited
+    const key = e.target.dataset.vp;
+    if (!key || e.target.type === 'color') return;
+    if (key === 'width' || key === 'rows' || key === 'ticks' || key === 'vaPercent') {
+      const input = e.target;
+      const min = Number(input.min) || 1, max = Number(input.max) || 500;
+      if (input.value !== '' && Number.isFinite(Number(input.value))) commit({ [key]: Number(input.value) });
+      else input.value = String(panel.cfg[key]);
+      if (Number(input.value) < min || Number(input.value) > max) input.value = String(panel.cfg[key]);
+    } else if (key === 'placement' || key === 'volume' || key === 'distribution') commit({ [key]: e.target.value });
+    else if (key === 'rowMode') { commit({ rowMode: e.target.value }); render(); }
+    else commit({ [key]: e.target.checked });
   });
   el.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-vp-act]');
-    if (!b) return;
-    if (b.dataset.vpAct === 'close') closeVpPanel();
-    else if (b.dataset.vpAct === 'reset') { panel.cfg = { ...VP_DEFAULTS }; panel.onReset?.(); render(); }
+    const what = e.target.closest('button[data-vp]')?.dataset.vp;
+    if (what === 'done') closeVpPanel();
+    else if (what === 'reset') {
+      panel.cfg = { ...VP_DEFAULTS };
+      panel.onReset?.();
+      render();
+    }
   });
-  el.addEventListener('keydown', (e) => { // typing here must not reach the app's shortcuts (Delete would remove the drawing)
+  el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeVpPanel();
-    else if (e.key === 'Enter' && e.target.type === 'number') e.target.blur();
     e.stopPropagation();
   });
   document.addEventListener('mousedown', (e) => {
-    if (!el.hidden && !el.contains(e.target) && !e.target.closest('[data-db="vp"]')) closeVpPanel();
+    if (!el.hidden && !el.contains(e.target) && !e.target.closest('[data-db="fib"]')) closeVpPanel();
   });
 }
 
-/** Opens the panel under `anchor` for a volume profile. onChange(cfg) gets every edit; onReset() the reset. */
+/** Opens the panel under `anchor` for a volume profile. onChange(cfg) gets every edit. */
 export function openVpPanel(anchor, drawing, { onChange, onReset }) {
   ensurePanel();
   panel.id = drawing.id;
@@ -93,15 +109,6 @@ export function openVpPanel(anchor, drawing, { onChange, onReset }) {
   const r = anchor.getBoundingClientRect();
   el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 12))}px`;
   el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 12))}px`;
-}
-
-/** The drawing changed from elsewhere (a template was applied): show its settings. */
-export function refreshVpPanel(drawing) {
-  if (!panel.el || panel.el.hidden || panel.id !== drawing?.id) return;
-  const cfg = vpOf(drawing);
-  if (JSON.stringify(cfg) === JSON.stringify(panel.cfg)) return;
-  panel.cfg = cfg;
-  render();
 }
 
 export function closeVpPanel() {

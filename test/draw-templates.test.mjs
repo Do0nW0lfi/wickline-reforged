@@ -15,9 +15,8 @@ test('each tool holds the settings it has', () => {
   assert.deepEqual(styleFields('rect'), ['color']);
   assert.deepEqual(styleFields('arrowUp'), ['color', 'size']);
   assert.deepEqual(styleFields('long'), ['labels']);
-  assert.deepEqual(styleFields('avwap'), ['color', 'style', 'width', 'labels']);
+  assert.deepEqual(styleFields('avwap'), ['color', 'style', 'width', 'labels', 'avwap']);
   assert.deepEqual(styleFields('fib'), ['fib']);
-  assert.deepEqual(styleFields('vprofile'), ['labels', 'vp']);
   assert.equal(hasTemplates('measure'), false);
   assert.equal(hasTemplates('nope'), false);
   assert.equal(hasTemplates('hline'), true);
@@ -50,6 +49,14 @@ test('patchFor: labels on removes the switch, a Fib replaces its options', () =>
   assert.equal(p.fib.showLevel, false);
   assert.ok('labels' in p && p.labels === undefined);
   assert.deepEqual(patchFor('trend', {}), {});
+});
+
+test('an anchored VWAP template round-trips its band settings', () => {
+  const avwap = { multiples: [1, 2], color: '#123456', fill: false };
+  assert.deepEqual(pickStyle({ type: 'avwap', color: '#E040FB', avwap }).avwap, avwap);
+  assert.deepEqual(sanitizeStyle('avwap', { avwap: { multiples: [2, 9], color: 'x' } }).avwap, { multiples: [2], color: '#4FA3F7', fill: true });
+  assert.deepEqual(patchFor('avwap', { avwap }).avwap, avwap);
+  assert.equal('avwap' in resetPatch('avwap', '#E040FB'), true);
 });
 
 test('resetPatch goes back to the built-in look', () => {
@@ -88,22 +95,6 @@ test('up to five custom templates per tool', () => {
   assert.ok(addCustom(s, 'hline', { width: 2 }, 'other tool'), 'the limit is per tool');
   assert.equal(addCustom({}, 'trend', { junk: 1 }, 'x'), null, 'an empty style is not saved');
   assert.equal(customOf(s, 'trend').length, 5);
-});
-
-test('a volume profile keeps all its settings in a template', () => {
-  const d = { type: 'vprofile', vp: { rows: 40, side: 'right', up: '#00ff00' }, labels: false };
-  const st = pickStyle(d);
-  assert.equal(st.vp.rows, 40);
-  assert.equal(st.vp.side, 'right');
-  assert.equal(st.vp.va, 70, 'complete: the rest are the defaults');
-  assert.equal(st.labels, false);
-  const p = patchFor('vprofile', st);
-  assert.equal(p.vp.rows, 40);
-  assert.equal(p.labels, false);
-  assert.deepEqual(resetPatch('vprofile'), { vp: undefined, labels: undefined });
-  assert.equal(sanitizeStyle('vprofile', { vp: { rows: 9999 } }).vp.rows, 200);
-  const s = setDefault({}, 'vprofile', st);
-  assert.equal(newStyle(s, 'vprofile').vp.side, 'right');
 });
 
 test('rename, update, remove', () => {

@@ -1,112 +1,200 @@
-// Tests for the fixed range volume profile (public/js/volume-profile.js).
+// Fixed-range volume profile: binning bar volume by price, the point of control and the value area.
+// Run: node test/volume-profile.test.mjs
 import assert from 'node:assert/strict';
-import { computeProfile, vpOf, setVpOption, VP_DEFAULTS, VP_LIMITS } from '../public/js/volume-profile.js';
+import { volumeProfile, VP_DEFAULTS, vpOf } from '../public/js/volume-profile.js';
 
-let failed = 0;
-const test = (name, fn) => {
-  try { fn(); console.log(`  ok   ${name}`); } catch (e) { failed++; console.log(`  FAIL ${name}\n       ${e.message}`); }
-};
-const bar = (open, high, low, close, volume) => ({ time: 0, open, high, low, close, volume });
-const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
+let n = 0;
+const ok = (name, fn) => { fn(); n++; console.log(`  ok ${name}`); };
 
-test('settings: defaults, limits, junk', () => {
-  assert.deepEqual(vpOf({}), VP_DEFAULTS);
-  assert.deepEqual(vpOf(null), VP_DEFAULTS);
-  assert.equal(vpOf({ vp: { rows: 5000 } }).rows, VP_LIMITS.rows[1]);
-  assert.equal(vpOf({ vp: { rows: 1 } }).rows, VP_LIMITS.rows[0]);
-  assert.equal(vpOf({ vp: { rows: 'x' } }).rows, VP_DEFAULTS.rows);
-  assert.equal(vpOf({ vp: { va: 0 } }).va, VP_LIMITS.va[0]);
-  assert.equal(vpOf({ vp: { side: 'middle', mode: 'x', up: 'red', poc: 'yes' } }).side, 'left');
-  assert.equal(vpOf({ vp: { side: 'right' } }).side, 'right');
-  assert.equal(vpOf({ vp: { up: '#00ff00' } }).up, '#00ff00');
-  assert.equal(setVpOption(vpOf({}), 'width', 5).width, VP_LIMITS.width[0]);
-  assert.equal(setVpOption(vpOf({}), 'poc', false).poc, false);
+const bar = (price, volume, band = 0.1) => ({
+  time: 1000 * n++, open: price, high: price + band, low: price - band, close: price, volume,
 });
 
-test('nothing to show: no bars, bad range', () => {
-  assert.equal(computeProfile([], 0, 5), null);
-  assert.equal(computeProfile(null, 0, 5), null);
-  assert.equal(computeProfile([bar(1, 2, 1, 2, 10)], 5, 9), null);
-  assert.equal(computeProfile([{ time: 0 }], 0, 0), null);
+ok('a profile is null without bars', () => {
+  assert.equal(volumeProfile([], 0, 0), null);
 });
 
-test('one bar: its volume is spread over its range, in proportion', () => {
-  const p = computeProfile([bar(10, 20, 10, 20, 100)], 0, 0, { rows: 10 });
-  assert.equal(p.rows.length, 10);
-  near(p.total, 100);
-  for (const r of p.rows) near(r.total, 10);
-  assert.equal(p.low, 10); assert.equal(p.high, 20);
-  assert.equal(p.noVolume, false);
+ok('a reversed range is swapped, and an out-of-range one is clamped', () => {
+  const bars = [bar(10, 1), bar(11, 2), bar(12, 3)];
+  const a = volumeProfile(bars, 2, 0, { bins: 3 });
+  const b = volumeProfile(bars, 0, 2, { bins: 3 });
+  assert.deepEqual(a.points, b.points);
+  const c = volumeProfile(bars, -5, 99, { bins: 3 });
+  assert.deepEqual(c.points, b.points);
 });
 
-test('the volume is kept: the rows add up to the bars', () => {
-  const bars = [bar(10, 15, 9, 14, 100), bar(14, 18, 13, 13.5, 250), bar(13.5, 14, 12, 12.2, 80.5), bar(12, 12, 12, 12, 40)];
-  const p = computeProfile(bars, 0, 3, { rows: 17 });
-  near(p.total, 470.5, 1e-6);
-  near(p.rows.reduce((s, r) => s + r.up + r.down, 0), 470.5, 1e-6);
+ok('a bar spanning two bins splits its volume by how much of each bin it covers', () => {
+  // Range 10..12, three bins: [10,10.67) [10.67,13.33) [12,12]... use bins: 2 for clean edges.
+  const bars = [{ time: 0, open: 10, high: 12, low: 10, close: 11, volume: 100 },
+    { time: 1, open: 10, high: 10, low: 10, close: 10, volume: 0 },
+    { time: 2, open: 12, high: 12, low: 12, close: 12, volume: 0 }];
+  const p = volumeProfile(bars, 0, 2, { bins: 2 });
+  assert.equal(p.total, 100);
+  assert.deepEqual(p.points.map((x) => Math.round(x.vol)), [50, 50]);
+  assert.equal(p.points.reduce((s, x) => s + x.vol, 0), 100);
 });
 
-test('up and down volume follow the candle color', () => {
-  const p = computeProfile([bar(10, 12, 10, 12, 60), bar(12, 12, 10, 10, 40)], 0, 1, { rows: 4 });
-  near(p.rows.reduce((s, r) => s + r.up, 0), 60);
-  near(p.rows.reduce((s, r) => s + r.down, 0), 40);
-  const doji = computeProfile([bar(10, 11, 9, 10, 10), bar(10, 11, 9, 10, 10)], 0, 1, { rows: 4 });
-  near(doji.rows.reduce((s, r) => s + r.down, 0), 0);
+ok('the point of control is the bin with the most volume', () => {
+  const bars = [bar(10.5, 40), bar(11.5, 30), bar(15.5, 10), bar(10, 0, 0), bar(20, 0, 0)];
+  const p = volumeProfile(bars, 0, 4, { bins: 10 });
+  assert.ok(Math.abs(p.poc - 10.5) < 0.6, `poc ${p.poc}`);
+  assert.equal(p.poc, p.points.reduce((a, b) => (b.vol > a.vol ? b : a)).price);
 });
 
-test('a bar without range goes into one row; a flat range is one row', () => {
-  const p = computeProfile([bar(5, 5, 5, 5, 30), bar(5, 5, 5, 5, 20)], 0, 1, { rows: 24 });
-  assert.equal(p.rows.length, 1);
-  near(p.rows[0].total, 50);
-  const q = computeProfile([bar(1, 10, 1, 10, 10), bar(5, 5, 5, 5, 99)], 0, 1, { rows: 9 });
-  near(q.rows[4].total, 10 / 9 + 99, 1e-9); // the 5.0 trade is in the row from 5 to 6
+ok('the 70% value area grows from POC to the fuller neighbour and stops at 70%', () => {
+  const bars = [bar(10.5, 40), bar(11.5, 30), bar(12.5, 20), bar(15.5, 10), bar(10, 0, 0), bar(20, 0, 0)];
+  const p = volumeProfile(bars, 0, 5, { bins: 10, valueArea: 0.7 });
+  assert.equal(p.total, 100);
+  assert.ok(Math.abs(p.val - 10) < 1e-9, `val ${p.val}`);
+  assert.ok(Math.abs(p.vah - 12) < 1e-9, `vah ${p.vah}`);
 });
 
-test('the POC is the busiest row; ties go to the middle', () => {
-  const bars = [bar(10, 20, 10, 20, 10), bar(14, 15, 14, 14.5, 500)];
-  const p = computeProfile(bars, 0, 1, { rows: 10 });
-  assert.equal(p.poc, 4);
-  near(p.pocPrice, 14.5);
-  const flat = computeProfile([bar(10, 20, 10, 20, 100)], 0, 0, { rows: 10 });
-  assert.ok(flat.poc === 4 || flat.poc === 5, 'all equal: a row at the middle');
+ok('a larger value area reaches further out', () => {
+  const bars = [bar(10.5, 40), bar(11.5, 30), bar(12.5, 20), bar(15.5, 10), bar(10, 0, 0), bar(20, 0, 0)];
+  const p = volumeProfile(bars, 0, 5, { bins: 10, valueArea: 0.9 });
+  assert.ok(p.vah > 12, `vah ${p.vah}`);
 });
 
-test('value area: contains the POC and holds at least its share', () => {
-  const bars = [];
-  for (let i = 0; i < 40; i++) bars.push(bar(100 + (i % 7), 103 + (i % 7), 99 + (i % 7), 101 + (i % 5), 100 + ((i * 37) % 90)));
-  for (const va of [10, 50, 70, 90, 100]) {
-    const p = computeProfile(bars, 0, 39, { rows: 30, va });
-    assert.ok(p.vaLow <= p.poc && p.poc <= p.vaHigh, `POC inside at ${va}%`);
-    const inside = p.rows.slice(p.vaLow, p.vaHigh + 1).reduce((s, r) => s + r.total, 0);
-    assert.ok(inside >= (p.total * va) / 100 - 1e-9 || (p.vaLow === 0 && p.vaHigh === 29), `${va}% held`);
-    assert.equal(p.val, p.rows[p.vaLow].lo);
-    assert.equal(p.vah, p.rows[p.vaHigh].hi);
+ok('zero volume still returns finite prices and levels (one unit per bar)', () => {
+  const p = volumeProfile([bar(10, 0, 0), bar(20, 0, 0)], 0, 1, { bins: 5 });
+  assert.equal(p.total, 2, 'two bars counted once each');
+  for (const v of [p.poc, p.val, p.vah, ...p.points.flatMap((x) => [x.price, x.vol])]) {
+    assert.ok(Number.isFinite(v), `${v} is not finite`);
   }
-  const all = computeProfile(bars, 0, 39, { rows: 30, va: 100 });
-  assert.equal(all.vaLow, 0); assert.equal(all.vaHigh, 29);
 });
 
-test('the value area grows toward the side with more volume', () => {
-  // heavy volume above the POC row
-  const bars = [bar(10, 11, 10, 10.5, 1000), bar(12, 13, 12, 12.5, 700), bar(13, 14, 13, 13.5, 600), bar(10, 14, 10, 12, 1)];
-  const p = computeProfile(bars, 0, 3, { rows: 4, va: 70 });
-  assert.equal(p.poc, 0);
-  assert.ok(p.vaHigh >= 2 && p.vaLow === 0);
+ok('a single-price range spreads volume into one finite bin', () => {
+  const p = volumeProfile([bar(42, 7, 0)], 0, 0, { bins: 8 });
+  assert.equal(p.total, 7);
+  assert.ok(p.points.every((x) => Number.isFinite(x.price) && Number.isFinite(x.vol)));
+  assert.ok(p.poc > 0);
 });
 
-test('no volume at all (forex, indices): every bar counts once', () => {
-  const bars = [bar(1, 2, 1, 2, 0), bar(1, 2, 1, 1.5, undefined), bar(1.5, 2, 1.5, 2, 0)];
-  const p = computeProfile(bars, 0, 2, { rows: 4 });
-  assert.equal(p.noVolume, true);
-  near(p.total, 3);
+ok('points are ordered by price and include a level for every bin', () => {
+  const p = volumeProfile([bar(10, 1, 0), bar(20, 1, 0)], 0, 1, { bins: 7 });
+  assert.equal(p.points.length, 7);
+  assert.deepEqual(p.points, [...p.points].sort((a, b) => a.price - b.price));
 });
 
-test('the range is clipped to the bars and may be given backwards', () => {
-  const bars = [bar(1, 2, 1, 2, 10), bar(2, 3, 2, 3, 20), bar(3, 4, 3, 4, 30)];
-  near(computeProfile(bars, -5, 99, { rows: 4 }).total, 60);
-  near(computeProfile(bars, 2, 1, { rows: 4 }).total, 50);
-  near(computeProfile(bars, 1, 1, { rows: 4 }).total, 20);
+ok('each bucket keeps up and down volume apart, adding up to its total', () => {
+  const bars = [
+    { time: 0, open: 10, high: 12, low: 10, close: 11, volume: 60 }, // up, spans both buckets
+    { time: 1, open: 12, high: 12, low: 10, close: 10, volume: 40 }, // down, spans both
+  ];
+  const p = volumeProfile(bars, 0, 1, { bins: 2 });
+  for (const point of p.points) {
+    assert.equal(point.up, 30);
+    assert.equal(point.down, 20);
+    assert.equal(point.vol, point.up + point.down);
+  }
 });
 
-console.log(failed ? `\n${failed} failed` : '\nall passed');
-process.exitCode = failed ? 1 : 0;
+ok('a profile with no config has safe defaults', () => {
+  const cfg = vpOf({});
+  assert.deepEqual(cfg, VP_DEFAULTS);
+});
+
+ok('saved config is cleaned: placement, width, booleans and colors', () => {
+  const cfg = vpOf({ vp: {
+    placement: 'left', width: 300, poc: false, vah: 0, val: true,
+    up: '#fff', down: '#123456', vaUp: 'red', vaDown: '#abcdef', box: '#000000',
+  } });
+  assert.equal(cfg.placement, 'left');
+  assert.equal(cfg.width, 100);
+  assert.equal(cfg.poc, false);
+  assert.equal(cfg.vah, VP_DEFAULTS.vah);
+  assert.equal(cfg.val, true);
+  assert.equal(cfg.up, VP_DEFAULTS.up, 'bad colors fall back');
+  assert.equal(cfg.down, '#123456');
+  assert.equal(cfg.vaUp, VP_DEFAULTS.vaUp);
+  assert.equal(cfg.vaDown, '#abcdef');
+  assert.equal(cfg.box, '#000000');
+});
+
+ok('rowHeight sets the bin count from the price range instead of a fixed count', () => {
+  const bars = [{ time: 0, open: 10, high: 20, low: 10, close: 15, volume: 100 },
+    { time: 1, open: 20, high: 20, low: 10, close: 20, volume: 100 }];
+  const p = volumeProfile(bars, 0, 1, { rowHeight: 2 }); // range 10..20 → 5 rows of 2
+  assert.equal(p.points.length, 5);
+  const capped = volumeProfile(bars, 0, 1, { rowHeight: 0.01 }); // far too many → capped at 500
+  assert.equal(capped.points.length, 500);
+});
+
+ok('config carries row layout, volume type and value-area percent, all cleaned', () => {
+  const def = vpOf({});
+  assert.equal(def.rowMode, 'rows');
+  assert.equal(def.rows, 50);
+  assert.equal(def.ticks, 1);
+  assert.equal(def.volume, 'updown');
+  assert.equal(def.vaPercent, 70);
+  const cfg = vpOf({ vp: { rowMode: 'ticks', rows: 9999, ticks: 0, volume: 'total', vaPercent: 500 } });
+  assert.equal(cfg.rowMode, 'ticks');
+  assert.equal(cfg.rows, 500, 'rows clamped to 1..500');
+  assert.equal(cfg.ticks, 1, 'ticks clamped to >=1');
+  assert.equal(cfg.volume, 'total');
+  assert.equal(cfg.distribution, 'uniform', 'default is the unbiased uniform rule');
+  assert.equal(vpOf({ vp: { distribution: 'normal' } }).distribution, 'normal');
+  assert.equal(vpOf({ vp: { distribution: 'junk' } }).distribution, 'uniform');
+  assert.equal(vpOf({}).pocColor, VP_DEFAULTS.pocColor);
+  assert.equal(vpOf({ vp: { pocColor: 'red' } }).pocColor, VP_DEFAULTS.pocColor);
+  assert.equal(vpOf({ vp: { vahColor: '#112233', valColor: '#aabbcc' } }).vahColor, '#112233');
+  assert.equal(vpOf({ vp: { valColor: '#aabbcc' } }).valColor, '#aabbcc');
+  assert.equal(cfg.vaPercent, 100, 'percent clamped to 1..100');
+  assert.equal(vpOf({ vp: { volume: 'delta' } }).volume, 'updown', 'delta is no longer an option');
+  assert.equal(vpOf({ vp: { volume: 'junk', rowMode: 'junk' } }).volume, 'updown');
+});
+
+ok('tickSize aligns row boundaries to the tick grid instead of the raw data range', () => {
+  // data range 10.03..10.97; with tickSize 0.1 the grid runs 10.0..11.0
+  const bars = [{ time: 0, open: 10.03, high: 10.97, low: 10.03, close: 10.5, volume: 100 }];
+  const p = volumeProfile(bars, 0, 0, { rowHeight: 0.1, tickSize: 0.1 });
+  assert.equal(p.points.length, 10);
+  assert.ok(Math.abs(p.points[0].low - 10.0) < 1e-9, `first row starts at ${p.points[0].low}, not 10.0`);
+  assert.ok(Math.abs(p.points.at(-1).high - 11.0) < 1e-9, `last row ends at ${p.points.at(-1).high}, not 11.0`);
+});
+
+ok('value area grows greedily until it includes 70% of volume', () => {
+  // buckets: row0=5, row1=45, row2=50, row3=0 → total 100, target 70, POC row2 = 50.
+  // Greedy growth absorbs row1 (45) next, reaching 95 ≥ 70 — the row that crosses is included.
+  const bars = [0.5, 1.5, 2.5, 3.5].map((price, i) => ({ time: i, open: price, high: price, low: price, close: price,
+    volume: [5, 45, 50, 0][i] }));
+  const p = volumeProfile(bars, 0, 3, { bins: 4 });
+  assert.ok(Math.abs(p.val - 1.25) < 1e-9, `VAL ${p.val} — the crossing row is part of the value area`);
+  assert.ok(Math.abs(p.vah - 2.75) < 1e-9, `VAH ${p.vah}`);
+});
+
+ok('normal distribution concentrates a bar volume near its midpoint and conserves the total', () => {
+  const bars = [{ time: 0, open: 105, high: 110, low: 100, close: 105, volume: 1000 }];
+  const flat = volumeProfile(bars, 0, 0, { bins: 5, distribution: 'uniform' });
+  const bell = volumeProfile(bars, 0, 0, { bins: 5, distribution: 'normal' });
+  assert.ok(flat.points.every((p) => Math.abs(p.vol - 200) < 1e-6), 'uniform spreads evenly');
+  assert.ok(bell.points[2].vol > bell.points[0].vol * 5, 'normal peaks at the midpoint');
+  assert.ok(bell.points[0].vol < 100 && bell.points.at(-1).vol < 100, 'tails are thin');
+  for (const p of [flat, bell]) {
+    assert.ok(Math.abs(p.points.reduce((s, x) => s + x.vol, 0) - 1000) < 1e-6, 'total conserved');
+  }
+});
+
+ok('a bar with NaN high/low but real volume is skipped, not poisoning the profile', () => {
+  const bars = [
+    { time: 0, open: 10, high: 10, low: 10, close: 10, volume: 100 },
+    { time: 1, open: 20, high: NaN, low: NaN, close: 20, volume: 50 }, // bad print
+    { time: 2, open: 12, high: 12, low: 12, close: 12, volume: 30 },
+  ];
+  const p = volumeProfile(bars, 0, 2, { bins: 4 });
+  assert.ok(Number.isFinite(p.poc) && Number.isFinite(p.vah) && Number.isFinite(p.val), 'levels are finite');
+  assert.ok(p.points.every((x) => Number.isFinite(x.price) && Number.isFinite(x.vol)), 'no NaN rows');
+  assert.equal(p.total, 130, 'only the two good bars count');
+});
+
+ok('without volume the profile falls back to one unit per bar, like Market Profile TPO', () => {
+  const bars = [10, 11, 12, 12].map((price, i) => ({ time: i, open: price, high: price + 1, low: price - 1,
+    close: price, volume: 0 }));
+  const p = volumeProfile(bars, 0, 3, { bins: 4 });
+  assert.equal(p.total, 4, 'one unit per bar');
+  assert.ok(p.points.every((x) => Number.isFinite(x.vol)), 'no NaN rows');
+  assert.ok(p.points.some((x) => x.vol > 0), 'rows carry the bar counts');
+  assert.ok(Number.isFinite(p.poc) && Number.isFinite(p.vah) && Number.isFinite(p.val));
+});
+
+console.log(`volume-profile: ${n} checks passed`);

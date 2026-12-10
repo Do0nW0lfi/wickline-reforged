@@ -52,6 +52,7 @@ import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
 import { OptionsPanel } from './options.js';
 import { $, esc, store, formatNumber, smartDecimals, fixed, uid } from './util.js';
 import { t, lang, locale, applyI18n, LANGUAGES, savedLang, setLang } from './i18n.js';
+import { FX_CURRENCIES, fxTarget } from './fx.js';
 import {
   LAYOUTS, layoutOf, equalSizes, validSizes, sizesEntry, paneRects, dividers, moveDivider, resetSplit,
 } from './layouts.js';
@@ -627,10 +628,20 @@ window.addEventListener('wickline:alpaca', () => {
   tester.resetRanges();
 });
 
+/** The currency list in Settings: off, then the well-known currencies with their names in the app's language. */
+function fillFxSelect() {
+  const sel = $('#set-fx');
+  const names = (() => { try { return new Intl.DisplayNames([locale], { type: 'currency' }); } catch { return null; } })();
+  sel.innerHTML = `<option value="off">${esc(t('fx.off'))}</option>`
+    + FX_CURRENCIES.map((c) => `<option value="${c}">${c} – ${esc(names?.of(c) || c)}</option>`).join('');
+  sel.value = fxTarget() || 'off';
+}
+
 function openSettings() {
   openHistorySettings(); // downloaded history: only with the app's own server
   $('#set-lang').value = savedLang() ?? '';
   $('#set-timeaxis').value = timeAxisMode();
+  fillFxSelect();
   $('#set-wm-name').checked = getWatermark().name;
   $('#set-ext-tint').checked = sessionTint();
   $('#set-wm-text').value = getWatermark().text;
@@ -772,6 +783,7 @@ $('#settings-form').addEventListener('submit', async (e) => {
   saveHook({ url: $('#set-hook-url').value, token: $('#set-hook-token').value });
   syncAlerts(0);
   store.set('timeAxis', $('#set-timeaxis').value === 'local' ? 'local' : 'exchange');
+  store.set('fxCurrency', $('#set-fx').value);
   settingsModal.hidden = true;
   location.reload(); // simplest way to reconnect every chart with the new sources
 });

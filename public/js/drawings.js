@@ -7,7 +7,7 @@ import { fixed, store as settings } from './util.js';
 import { STROKE_TOOLS, strokeOf } from './stroke.js';
 import { activeLevels, fibOf, labelText, levelPrice } from './fib.js';
 import { LABEL_TOOLS, labelPosDefault } from './point-editor.js';
-import { ensureRate, eurEnabled, eurTag, isMoney, onRates, unitOf } from './fx.js';
+import { ensureRate, fxEnabled, fxTag, fxTarget, isMoney, onRates, unitOf } from './fx.js';
 import { volumeProfile, vpOf } from './volume-profile.js';
 import { avwapOf } from './avwap-settings.js';
 import { measurementStats, measurementText } from './measurement.js';
@@ -172,8 +172,8 @@ export class DrawingLayer {
     this.shift = false;          // Shift is held: lines being placed or dragged snap to horizontal
     this._lastXY = null;         // last pointer position, to re-apply Shift without moving the mouse
     this._request = null;
-    this.currency = null;        // the symbol's quote currency, when its prices are money (EUR tags)
-    this.eurOn = eurEnabled();   // show "≈ … €" beside prices
+    this.currency = null;        // the symbol's quote currency, when its prices are money (currency tags)
+    this.fxOn = fxEnabled();   // show "≈ … €" beside prices
     this._offRates = null;
     this._paneViews = [{ zOrder: () => 'top', renderer: () => ({ draw: (t) => this._draw(t) }) }];
     this._axisViews = [];
@@ -184,7 +184,7 @@ export class DrawingLayer {
     this.chart = chart;
     this.series = series;
     this._request = requestUpdate;
-    this._offRates = onRates(() => this._request?.()); // a rate arrived: redraw the EUR tags
+    this._offRates = onRates(() => this._request?.()); // a rate arrived: redraw the currency tags
     this._onKey = (e) => { if (e.key === 'Shift') this.setShift(e.type === 'keydown'); };
     this._onBlur = () => this.setShift(false);
     if (typeof window !== 'undefined') {
@@ -230,21 +230,21 @@ export class DrawingLayer {
   setCurrency(meta) {
     this.currency = isMoney(meta) ? meta.currency : null;
     const u = unitOf(this.currency);
-    if (u && u.code !== 'EUR') ensureRate(u.code);
+    if (u && u.code !== fxTarget()) ensureRate(u.code);
     this._request?.();
   }
 
-  setEur(on) { this.eurOn = !!on; this._request?.(); }
+  setFx(on) { this.fxOn = !!on; this._request?.(); }
 
   /** "≈ 1.234,56 €" for a price (or a difference, with `signed`), or null: off, not money, no rate yet. */
-  _eur(price, signed = false) {
-    return this.eurOn && this.currency ? eurTag(price, this.currency, { signed }) : null;
+  _fx(price, signed = false) {
+    return this.fxOn && this.currency ? fxTag(price, this.currency, { signed }) : null;
   }
 
   /** A small EUR tag in the drawing's color at (x, y). */
-  _eurTag(ctx, d, price, x, y, align = 'left', base = 'middle') {
+  _fxTag(ctx, d, price, x, y, align = 'left', base = 'middle') {
     if (d.labels === false) return;
-    const text = this._eur(price);
+    const text = this._fx(price);
     if (!text) return;
     ctx.save();
     ctx.setLineDash([]);
@@ -1197,7 +1197,7 @@ export class DrawingLayer {
         }
         ctx.stroke();
         if (lx != null && d.labels !== false && hi === values.length - 1) {
-          const last = values[values.length - 1], eur = this._eur(last);
+          const last = values[values.length - 1], eur = this._fx(last);
           this._label(ctx, `${t('draw.avwapShort')} ${this.formatPrice(last)}${eur ? `\n${eur}` : ''}`, lx + 6, ly, d.color, 'left');
         }
         break;
@@ -1220,11 +1220,11 @@ export class DrawingLayer {
     if (['hline', 'hray', 'vline', 'text', 'arrowUp', 'arrowDown'].includes(d.type)) {
       this._drawLineLabel(ctx, d, size);
       const px = d.p1.price;
-      if (d.type === 'hline') this._eurTag(ctx, d, px, size.width - 8, y1 + 4, 'right', 'top');
-      else if (d.type === 'hray' && x1 != null) this._eurTag(ctx, d, px, x1 + 8, y1 + 4, 'left', 'top');
-      else if (d.type === 'text' && x1 != null) this._eurTag(ctx, d, px, x1, y1 + 4, 'left', 'top');
+      if (d.type === 'hline') this._fxTag(ctx, d, px, size.width - 8, y1 + 4, 'right', 'top');
+      else if (d.type === 'hray' && x1 != null) this._fxTag(ctx, d, px, x1 + 8, y1 + 4, 'left', 'top');
+      else if (d.type === 'text' && x1 != null) this._fxTag(ctx, d, px, x1, y1 + 4, 'left', 'top');
       else if ((d.type === 'arrowUp' || d.type === 'arrowDown') && x1 != null) {
-        this._eurTag(ctx, d, px, x1 + this._symbolGeom(d, x1, y1).w / 2 + 6, y1, 'left', 'middle');
+        this._fxTag(ctx, d, px, x1 + this._symbolGeom(d, x1, y1).w / 2 + 6, y1, 'left', 'middle');
       }
       if (active) for (const [, hx, hy] of this._handles(d)) this._handle(ctx, hx, hy, d.color);
       return;
@@ -1252,8 +1252,8 @@ export class DrawingLayer {
         ctx.lineWidth = 1;
         ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         const right = Math.max(x1, x2) - 4;
-        this._eurTag(ctx, d, Math.max(d.p1.price, d.p2.price), right, Math.min(y1, y2) + 10, 'right', 'middle');
-        this._eurTag(ctx, d, Math.min(d.p1.price, d.p2.price), right, Math.max(y1, y2) - 10, 'right', 'middle');
+        this._fxTag(ctx, d, Math.max(d.p1.price, d.p2.price), right, Math.min(y1, y2) + 10, 'right', 'middle');
+        this._fxTag(ctx, d, Math.min(d.p1.price, d.p2.price), right, Math.max(y1, y2) - 10, 'right', 'middle');
         break;
       }
       case 'channel': {
@@ -1285,7 +1285,7 @@ export class DrawingLayer {
           line(left, lv.y, right, lv.y);
           let text = labelText(cfg, lv.value, this.formatPrice(lv.price));
           if (text) {
-            const eur = this._eur(lv.price);
+            const eur = this._fx(lv.price);
             if (eur) text += `  ${eur}`;
             ctx.fillStyle = lv.color;
             ctx.textBaseline = 'middle';
@@ -1318,7 +1318,7 @@ export class DrawingLayer {
         if (dy) { line(mx - 4, y2 - dy * 6, mx, y2); line(mx + 4, y2 - dy * 6, mx, y2); }
         const stats = measurementStats(d.p1, d.p2, (time) => this.logicalFromTime(time));
         const [first, ...rest] = measurementText(stats, this.formatPrice).split('\n');
-        const eurDiff = this._eur(stats.delta, true);
+        const eurDiff = this._fx(stats.delta, true);
         this._label(ctx, `${first}${eurDiff ? ` ${eurDiff}` : ''}\n${rest.join('\n')}`,
           mx, up ? Math.min(y1, y2) - 26 : Math.max(y1, y2) + 26,
           up ? '#285BC4' : '#B73535', 'center', size);
@@ -1342,12 +1342,12 @@ export class DrawingLayer {
         const rr = Math.abs(stop - entry) ? Math.abs(target - entry) / Math.abs(stop - entry) : 0;
         const cx = left + w / 2;
         if (d.labels === false) break; // labels turned off from the drawing's toolbar
-        const withEur = (s, p) => { const e = this._eur(p); return e ? `${s}\n${e}` : s; };
+        const withEur = (s, p) => { const e = this._fx(p); return e ? `${s}\n${e}` : s; };
         const tgtY = y2 + (y2 < y1 ? -14 : 14), stopY = y3 + (y3 < y1 ? -14 : 14);
-        const lift = (y, above) => (this._eur(1) ? y + (above ? -8 : 8) : y); // two-line labels grow away from the line
+        const lift = (y, above) => (this._fx(1) ? y + (above ? -8 : 8) : y); // two-line labels grow away from the line
         this._label(ctx, withEur(t('draw.target', { price: this.formatPrice(target), pct: pct(target) }), target), cx, lift(tgtY, y2 < y1), '#34B886');
         this._label(ctx, withEur(t('draw.stop', { price: this.formatPrice(stop), pct: pct(stop) }), stop), cx, lift(stopY, y3 < y1), '#EC5246');
-        this._eurTag(ctx, d, entry, left + 4, y1 - 8, 'left', 'bottom');
+        this._fxTag(ctx, d, entry, left + 4, y1 - 8, 'left', 'bottom');
         this._label(ctx, t(d.type === 'long' ? 'draw.longRR' : 'draw.shortRR', { rr: fixed(rr, 2) }), cx, y1, '#34373C');
         break;
       }
@@ -1359,8 +1359,8 @@ export class DrawingLayer {
 
   /** EUR tags at both ends of a line: the higher end's above it, the lower end's below it. */
   _endTags(ctx, d, x1, y1, x2, y2) {
-    this._eurTag(ctx, d, d.p1.price, x1, y1 + (y1 <= y2 ? -10 : 10), 'center', 'middle');
-    this._eurTag(ctx, d, d.p2.price, x2, y2 + (y2 < y1 ? -10 : 10), 'center', 'middle');
+    this._fxTag(ctx, d, d.p1.price, x1, y1 + (y1 <= y2 ? -10 : 10), 'center', 'middle');
+    this._fxTag(ctx, d, d.p2.price, x2, y2 + (y2 < y1 ? -10 : 10), 'center', 'middle');
   }
 
   /** A line's or shape's own label (set in the point editor, issue #6), in its color, beside it. */

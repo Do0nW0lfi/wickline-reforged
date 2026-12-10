@@ -25,6 +25,7 @@ import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
+import { currencySymbol, fxTarget, unitOf } from './fx.js';
 import { makeAxisFormatters, timeAxisMode } from './tz-display.js';
 import { createTemplates, drawingStyleOf, migrateOldDrawTemplates, stylePatch } from './templates.js';
 import { savedListHtml, bindSavedList, openPopover, closePopover, popoverOpen } from './saved-list.js';
@@ -752,9 +753,9 @@ export class ChartView {
         if (d) this.drawings.updateSelected({ labels: d.labels === false ? undefined : false });
       }
       if (act === 'eur') { // one switch for every chart
-        const on = !this.drawings.eurOn;
+        const on = !this.drawings.fxOn;
         store.set('eur', on);
-        for (const v of VIEWS) { v.drawings.setEur(on); v.refreshEurButton(); }
+        for (const v of VIEWS) { v.drawings.setFx(on); v.refreshEurButton(); }
       }
       if (act === 'alert') {
         const d = this.drawings.selected;
@@ -897,14 +898,16 @@ export class ChartView {
     labels.setAttribute('aria-pressed', String(shown));
   }
 
-  /** The € button in the drawing toolbar: only for symbols whose prices are money; shows whether EUR values are on. */
+  /** The currency button (€, $ …) in the drawing toolbar: only for symbols whose prices are money in another currency than the chosen one; shows whether the values are on. */
   refreshEurButton() {
     const btn = this.q('.draw-bar [data-db="eur"]');
     if (!btn) return;
-    btn.hidden = !this.drawings.currency;
-    const on = this.drawings.eurOn;
+    const cur = fxTarget();
+    btn.hidden = !cur || !this.drawings.currency || unitOf(this.drawings.currency)?.code === cur;
+    if (cur) btn.textContent = currencySymbol(cur);
+    const on = this.drawings.fxOn;
     btn.classList.toggle('on', on);
-    btn.title = t(on ? 'chart.eurHide' : 'chart.eurShow');
+    btn.title = t(on ? 'chart.eurHide' : 'chart.eurShow', { cur: cur || '' });
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-pressed', String(on));
   }

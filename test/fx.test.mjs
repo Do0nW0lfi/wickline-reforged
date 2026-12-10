@@ -1,8 +1,11 @@
-// EUR values beside drawings: currency units, conversion, formatting, rate fetching and the tags the
-// drawing layer draws. Run: node test/fx.test.mjs
+// Currency values beside drawings (euros unless another currency is chosen, or none): currency units, conversion,
+// formatting, rate fetching and the tags the drawing layer draws. Run: node test/fx.test.mjs
 import assert from 'node:assert/strict';
-import { eurTag, fetchRate, formatEur, isMoney, rateOf, resetRates, setRate, toEur, unitOf } from '../public/js/fx.js';
-import { DrawingLayer } from '../public/js/drawings.js';
+const mem = new Map();
+globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+const { FX_CURRENCIES, currencySymbol, fetchRate, formatMoney, fxEnabled, fxTag, fxTarget, isMoney, rateOf, resetRates, setRate, toTarget, unitOf } = await import('../public/js/fx.js');
+const choose = (v) => (v == null ? mem.delete('wickline.fxCurrency') : mem.set('wickline.fxCurrency', JSON.stringify(v)));
+const { DrawingLayer } = await import('../public/js/drawings.js');
 
 let n = 0;
 const ok = async (name, fn) => { await fn(); n++; console.log(`  ok ${name}`); };
@@ -25,32 +28,32 @@ await ok('isMoney: indices and unknown currencies are not money', () => {
   assert.equal(isMoney(null), false);
 });
 
-await ok('toEur converts with the cached rate; EUR needs none; no rate → null', () => {
+await ok('toTarget converts with the cached rate; the chosen currency itself needs none; no rate → null', () => {
   resetRates();
-  assert.equal(toEur(100, 'EUR'), 100);
-  assert.equal(toEur(100, 'USD'), null);
+  assert.equal(toTarget(100, 'EUR'), 100);
+  assert.equal(toTarget(100, 'USD'), null);
   setRate('USD', 0.9);
-  assert.ok(Math.abs(toEur(100, 'USD') - 90) < 1e-9);
-  assert.ok(Math.abs(toEur(100, 'USDT') - 90) < 1e-9);
+  assert.ok(Math.abs(toTarget(100, 'USD') - 90) < 1e-9);
+  assert.ok(Math.abs(toTarget(100, 'USDT') - 90) < 1e-9);
   setRate('GBP', 1.2);
-  assert.ok(Math.abs(toEur(5000, 'GBp') - 60) < 1e-9, '5000 pence = 50 pounds = 60 euros');
-  assert.equal(toEur(NaN, 'USD'), null);
+  assert.ok(Math.abs(toTarget(5000, 'GBp') - 60) < 1e-9, '5000 pence = 50 pounds = 60 euros');
+  assert.equal(toTarget(NaN, 'USD'), null);
   assert.equal(rateOf('EUR'), 1);
 });
 
-await ok('formatEur keeps small amounts readable', () => {
-  assert.match(formatEur(1234.5), /1[.,\s ]?234[.,]50/);
-  assert.match(formatEur(0.00001234), /0[.,]00001234|0[.,]0000123/);
-  assert.equal(formatEur(NaN), null);
+await ok('formatMoney keeps small amounts readable', () => {
+  assert.match(formatMoney(1234.5), /1[.,\s ]?234[.,]50/);
+  assert.match(formatMoney(0.00001234), /0[.,]00001234|0[.,]0000123/);
+  assert.equal(formatMoney(NaN), null);
 });
 
-await ok('eurTag: ≈ prefix, signed differences, null without a rate', () => {
+await ok('fxTag: ≈ prefix, signed differences, null without a rate', () => {
   resetRates();
-  assert.equal(eurTag(10, 'USD'), null);
+  assert.equal(fxTag(10, 'USD'), null);
   setRate('USD', 0.5);
-  assert.match(eurTag(10, 'USD'), /^≈ .*5/);
-  assert.match(eurTag(10, 'USD', { signed: true }), /^≈ \+/);
-  assert.ok(!eurTag(-10, 'USD', { signed: true }).includes('+'));
+  assert.match(fxTag(10, 'USD'), /^≈ .*5/);
+  assert.match(fxTag(10, 'USD', { signed: true }), /^≈ \+/);
+  assert.ok(!fxTag(-10, 'USD', { signed: true }).includes('+'));
 });
 
 await ok('fetchRate: server first, ECB as the fallback, bad data refused', async () => {
@@ -111,12 +114,12 @@ await ok('drawings: a horizontal line gets its EUR value once a rate is known', 
   l._drawItem(r.ctx, d, size, false);
   assert.ok(texts(r.calls).some((s) => /^≈ .*45/.test(s)), `got ${JSON.stringify(texts(r.calls))}`);
 
-  l.setEur(false);
+  l.setFx(false);
   r = recorder();
   l._drawItem(r.ctx, d, size, false);
   assert.ok(!texts(r.calls).some((s) => s.includes('≈')), 'switched off: no tag');
 
-  l.setEur(true);
+  l.setFx(true);
   l.updateSelected && l.select(d.id);
   l.updateSelected({ labels: false });
   r = recorder();
@@ -144,7 +147,7 @@ await ok('drawings: trend line, rectangle, measure, long and Fib carry EUR value
   setRate('USD', 0.5);
   const l = makeLayer();
   l.currency = 'USD';
-  const eurCount = (type) => {
+  const tagCount = (type) => {
     l.items = [];
     l.setTool(type);
     l.handleClick({ point: { x: 100, y: 300 } });
@@ -153,11 +156,81 @@ await ok('drawings: trend line, rectangle, measure, long and Fib carry EUR value
     l._drawItem(r.ctx, l.items.at(-1), size, false);
     return texts(r.calls).filter((s) => s.includes('≈')).length;
   };
-  assert.equal(eurCount('trend'), 2, 'both ends');
-  assert.equal(eurCount('rect'), 2, 'top and bottom');
-  assert.equal(eurCount('measure'), 1, 'the difference');
-  assert.ok(eurCount('long') >= 3, 'entry, target, stop');
-  assert.ok(eurCount('fib') >= 1, 'levels');
+  assert.equal(tagCount('trend'), 2, 'both ends');
+  assert.equal(tagCount('rect'), 2, 'top and bottom');
+  assert.equal(tagCount('measure'), 1, 'the difference');
+  assert.ok(tagCount('long') >= 3, 'entry, target, stop');
+  assert.ok(tagCount('fib') >= 1, 'levels');
+});
+
+await ok('the chosen currency: EUR by default, a list of well-known ones, "off", junk falls back to EUR', () => {
+  choose(null);
+  assert.equal(fxTarget(), 'EUR');
+  choose('USD'); assert.equal(fxTarget(), 'USD');
+  choose('off'); assert.equal(fxTarget(), null);
+  assert.equal(fxEnabled(), false, 'off switches the tags off');
+  choose('XYZ'); assert.equal(fxTarget(), 'EUR');
+  choose(null);
+  for (const c of ['EUR', 'USD', 'GBP', 'CHF', 'JPY']) assert.ok(FX_CURRENCIES.includes(c));
+  assert.equal(new Set(FX_CURRENCIES).size, FX_CURRENCIES.length);
+  assert.equal(currencySymbol('EUR'), '€');
+  assert.equal(currencySymbol('CHF'), 'CHF');
+});
+
+await ok('rates are kept per target currency; a price in the chosen currency gets no tag', () => {
+  resetRates();
+  choose('USD');
+  setRate('EUR', 1.1, 'USD');
+  setRate('GBP', 1.25, 'USD');
+  assert.ok(Math.abs(toTarget(100, 'EUR') - 110) < 1e-9);
+  assert.ok(Math.abs(toTarget(5000, 'GBp') - 62.5) < 1e-9);
+  assert.equal(rateOf('USD'), 1);
+  assert.equal(rateOf('EUR', 'GBP'), null, 'another target has its own rates');
+  assert.match(fxTag(100, 'EUR'), /^≈ .*110/);
+  assert.equal(fxTag(100, 'USD'), null, 'already in the chosen currency');
+  assert.equal(fxTag(100, 'USDT'), null, 'a dollar-pegged coin counts as dollars');
+  choose('off');
+  assert.equal(fxTag(100, 'EUR'), null, 'off: no tag');
+  choose(null);
+});
+
+await ok('formatMoney follows the currency: no decimals for yen, euros as before', () => {
+  assert.match(formatMoney(1234.5, 'JPY'), /1[.,\s ]?235/);
+  assert.ok(!/[.,]\d\d$/.test(formatMoney(1234.5, 'JPY')));
+  assert.match(formatMoney(1234.5, 'USD'), /1[.,\s ]?234[.,]50/);
+  assert.match(formatMoney(0.00001234, 'USD'), /0[.,]0000123/);
+});
+
+await ok('fetchRate asks for the pair of the chosen currency', async () => {
+  const urls = [];
+  const json = async (u) => { urls.push(u); return u.includes('api/yahoo/quotes') ? [{ symbol: 'EURCHF=X', price: 0.95 }] : { rates: { CHF: 0.94 } }; };
+  assert.equal(await fetchRate('EUR', { server: async () => true, json, target: 'CHF' }), 0.95);
+  assert.ok(decodeURIComponent(urls[0]).includes('EURCHF=X'));
+  urls.length = 0;
+  assert.equal(await fetchRate('EUR', { server: async () => false, json, target: 'CHF' }), 0.94);
+  assert.ok(urls[0].includes('base=EUR') && urls[0].includes('symbols=CHF'));
+  assert.equal(await fetchRate('EUR', { server: async () => false, json, target: null }), null, 'off: nothing to fetch');
+});
+
+await ok('drawings: another chosen currency changes the tag; off draws none', () => {
+  resetRates();
+  choose('USD');
+  setRate('EUR', 2, 'USD');
+  const l = makeLayer();
+  l.items = []; // earlier tests saved drawings for the same symbol
+  l.setTool('hline');
+  l.handleClick({ point: { x: 100, y: 500 } }); // price 50
+  const d = l.items[0];
+  l.currency = 'EUR';
+  l.setFx(true);
+  let r = recorder();
+  l._drawItem(r.ctx, d, size, false);
+  assert.ok(texts(r.calls).some((s) => /^≈ .*100/.test(s) && /\$|USD/.test(s)), `got ${JSON.stringify(texts(r.calls))}`);
+  choose('off');
+  r = recorder();
+  l._drawItem(r.ctx, d, size, false);
+  assert.ok(!texts(r.calls).some((s) => s.includes('≈')), 'off: no tag');
+  choose(null);
 });
 
 console.log(`fx: ${n} checks passed`);

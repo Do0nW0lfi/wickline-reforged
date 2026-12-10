@@ -3,7 +3,7 @@
 A fork for keptaduaonas great wickline project.
 
 New features:
-- Prices in EUR for every drawing tool
+- Prices in a second currency for every drawing tool: euros by default; Settings → **Currency beside prices** picks another well-known one (USD, GBP, CHF, JPY, CAD, AUD, CNY, SEK, NOK, DKK, PLN, CZK, INR) or **Off**. The currency button in the drawing toolbar still switches the values on and off. Nothing is shown for a symbol quoted in the chosen currency itself.
 - Settings are stored in a file located at WICKLINE_SETTINGS_FILE variable
 - Templates for every drawing tool
 - Flexible watchlist, multiple watchlists, flaggin in watchlist

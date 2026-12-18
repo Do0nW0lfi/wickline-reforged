@@ -53,6 +53,7 @@ import { OptionsPanel } from './options.js';
 import { $, esc, store, formatNumber, smartDecimals, fixed, uid } from './util.js';
 import { t, lang, locale, applyI18n, LANGUAGES, savedLang, setLang } from './i18n.js';
 import { FX_CURRENCIES, fxTarget } from './fx.js';
+import { eventSettings, saveEventSettings } from './events.js';
 import {
   LAYOUTS, layoutOf, equalSizes, validSizes, sizesEntry, paneRects, dividers, moveDivider, resetSplit,
 } from './layouts.js';
@@ -642,6 +643,8 @@ function openSettings() {
   $('#set-lang').value = savedLang() ?? '';
   $('#set-timeaxis').value = timeAxisMode();
   fillFxSelect();
+  $('#set-ev-earn').checked = eventSettings().earnings;
+  $('#set-ev-div').checked = eventSettings().dividends;
   $('#set-wm-name').checked = getWatermark().name;
   $('#set-ext-tint').checked = sessionTint();
   $('#set-wm-text').value = getWatermark().text;
@@ -784,6 +787,7 @@ $('#settings-form').addEventListener('submit', async (e) => {
   syncAlerts(0);
   store.set('timeAxis', $('#set-timeaxis').value === 'local' ? 'local' : 'exchange');
   store.set('fxCurrency', $('#set-fx').value);
+  saveEventSettings({ earnings: $('#set-ev-earn').checked, dividends: $('#set-ev-div').checked });
   settingsModal.hidden = true;
   location.reload(); // simplest way to reconnect every chart with the new sources
 });

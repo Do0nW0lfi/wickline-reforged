@@ -104,6 +104,22 @@ function fmtPrice(v, opts) {
   return opts.decimalComma ? s.replace('.', ',') : s;
 }
 
+/**
+ * The price in the chosen currency (opts.fx = { code, toFx(price), fromFx(amount) }), or null while there is no rate;
+ * the editor then has no second price box.
+ */
+const fxOf = (opts) => (opts?.fx && Number.isFinite(opts.fx.toFx(1)) ? opts.fx : null);
+
+/** The price box for the chosen currency: two decimals (none for yen and the like), more for small amounts. */
+export function fmtFx(price, opts) {
+  const fx = fxOf(opts);
+  const v = fx && Number.isFinite(price) ? fx.toFx(price) : null;
+  if (!Number.isFinite(v)) return '';
+  const digits = Math.abs(v) >= 1 || v === 0 ? (opts.fx.digits ?? 2) : 6;
+  const s = String(+v.toFixed(digits));
+  return opts.decimalComma ? s.replace('.', ',') : s;
+}
+
 function render() {
   const { d, opts } = panel;
   const daily = opts.daily;
@@ -113,6 +129,8 @@ function render() {
       <div class="pop-section">${esc(p.name)}</div>
       ${p.price ? `<label class="pe-field"><span>${esc(t('draw.ed.price'))}</span>
         <input type="text" inputmode="decimal" data-pe="price" value="${esc(fmt(d[p.key]?.price))}" aria-label="${esc(`${p.name}: ${t('draw.ed.price')}`)}"></label>` : ''}
+      ${p.price && fxOf(opts) ? `<label class="pe-field"><span>${esc(t('draw.ed.priceFx', { cur: opts.fx.code }))}</span>
+        <input type="text" inputmode="decimal" data-pe="priceFx" value="${esc(fmtFx(d[p.key]?.price, opts))}" aria-label="${esc(`${p.name}: ${t('draw.ed.priceFx', { cur: opts.fx.code })}`)}"></label>` : ''}
       ${p.time ? `<label class="pe-field"><span>${esc(t(daily ? 'draw.ed.date' : 'draw.ed.dateTime'))}</span>
         <input type="${daily ? 'date' : 'datetime-local'}" data-pe="time" value="${esc(timeToInput(d[p.key]?.time ?? 0, daily))}" aria-label="${esc(`${p.name}: ${t(daily ? 'draw.ed.date' : 'draw.ed.dateTime')}`)}"></label>` : ''}
     </div>`).join('');
@@ -148,13 +166,23 @@ function ensurePanel() {
     if (what === 'labelPos') { panel.opts.onChange({ labelPos: input.value === labelPosDefault(panel.d.type) ? undefined : input.value }); return; }
     const key = input.closest('.pe-point')?.dataset.key;
     if (!key) return;
-    const value = what === 'price' ? parsePrice(input.value, panel.opts.decimalComma) : inputToTime(input.value, panel.opts.daily);
-    const old = panel.d[key]?.[what];
-    if (value == null) { // back to the drawing's value, in place (rebuilding the panel would lose the focus)
-      if (restore) input.value = what === 'price' ? fmtPrice(old, panel.opts) : timeToInput(old ?? 0, panel.opts.daily);
+    const fx = what === 'priceFx' ? fxOf(panel.opts) : null;
+    if (what === 'priceFx' && !fx) return;
+    const typed = what === 'price' || what === 'priceFx' ? parsePrice(input.value, panel.opts.decimalComma) : inputToTime(input.value, panel.opts.daily);
+    const field = what === 'priceFx' ? 'price' : what; // the amount in the chosen currency sets the same price
+    const value = fx && typed != null ? fx.fromFx(typed) : typed;
+    const old = panel.d[key]?.[field];
+    if (value == null || !Number.isFinite(value)) { // back to the drawing's value, in place (rebuilding the panel would lose the focus)
+      if (restore) input.value = what === 'price' ? fmtPrice(old, panel.opts) : what === 'priceFx' ? fmtFx(old, panel.opts) : timeToInput(old ?? 0, panel.opts.daily);
       return;
     }
-    if (value !== old) panel.opts.onChange(pointPatch(panel.d, key, what, value));
+    if (what === 'priceFx' && Math.abs(value - old) <= 1e-9 * Math.max(1, Math.abs(old))) { input.value = fmtFx(old, panel.opts); return; } // shown rounded, nothing new typed
+    if (value !== old) panel.opts.onChange(pointPatch(panel.d, key, field, value));
+    if (field === 'price') { // the other price box shows the same price in its currency
+      const box = input.closest('.pe-point')?.querySelector(`[data-pe="${what === 'price' ? 'priceFx' : 'price'}"]`);
+      if (box) box.value = what === 'price' ? fmtFx(value, panel.opts) : fmtPrice(value, panel.opts);
+      if (what === 'priceFx') input.value = fmtFx(value, panel.opts);
+    }
   };
   el.addEventListener('change', (e) => commit(e.target, e.target.dataset.pe !== 'time'));
   el.addEventListener('focusout', (e) => { if (e.target.dataset?.pe === 'time') commit(e.target); });
@@ -172,7 +200,7 @@ function ensurePanel() {
 
 /**
  * Opens the editor for drawing d near `anchor` (an element, or { x, y } on screen).
- * opts: { title, daily, precision, decimalComma, onChange(patch) }.
+ * opts: { title, daily, precision, decimalComma, fx: { code, toFx, fromFx } | null, onChange(patch) }.
  */
 export function openPointEditor(anchor, d, opts) {
   ensurePanel();

@@ -288,6 +288,25 @@ body[data-resizing] .cell { pointer-events: none; }
   border-radius: 50%; background: var(--panel-2); color: var(--text-strong); border: 1px solid var(--border);
   box-shadow: var(--shadow); opacity: 0.85; cursor: pointer;
 }
+.ev-tip {
+  position: absolute; z-index: 6; max-width: 320px; padding: 6px 9px; border-radius: 6px; font-size: 12px; line-height: 1.45;
+  background: var(--panel-2); color: var(--text-strong); border: 1px solid var(--border); box-shadow: var(--shadow); pointer-events: none;
+}
+.ev-tip[data-kind="earnings"] { border-left: 3px solid #F5A623; }
+.ev-tip[data-kind="dividends"] { border-left: 3px solid #26A69A; }
+.ev-tip[hidden] { display: none; }
+.ev-bar { position: absolute; z-index: 5; pointer-events: none; overflow: hidden; }
+.ev-badge {
+  position: absolute; top: 50%; margin-top: -9px; width: 18px; height: 18px; border-radius: 50%; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1;
+  color: #fff; pointer-events: auto; cursor: default; user-select: none;
+}
+.ev-badge[hidden] { display: none; }
+.ev-badge[data-kind="earnings"] { background: #F5A623; }
+.ev-badge[data-kind="dividends"] { background: #26A69A; }
+.ev-badge.future { background: var(--panel-2); border: 1.5px solid; }
+.ev-badge.future[data-kind="earnings"] { color: #F5A623; }
+.ev-badge.future[data-kind="dividends"] { color: #26A69A; }
 .to-latest:hover { opacity: 1; background: var(--accent-soft); color: var(--accent-text); }
 .cell-tools {
   position: absolute; top: 6px; right: 74px; z-index: 5;

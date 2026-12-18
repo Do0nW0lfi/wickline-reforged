@@ -25,7 +25,8 @@ import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
-import { currencySymbol, fxTarget, unitOf } from './fx.js';
+import { currencySymbol, fxTarget, toTarget, unitOf } from './fx.js';
+import { describeEvents, eventSettings, loadEvents, placeEvents } from './events.js';
 import { makeAxisFormatters, timeAxisMode } from './tz-display.js';
 import { createTemplates, drawingStyleOf, migrateOldDrawTemplates, stylePatch } from './templates.js';
 import { savedListHtml, bindSavedList, openPopover, closePopover, popoverOpen } from './saved-list.js';
@@ -459,6 +460,9 @@ export class ChartView {
     this.paperLines = new Map(); // id -> { spec, line } (paper-trading positions, stops, orders)
     this.paperFills = [];
     this.paperMarkers = null;
+    this.events = { dividends: [], earnings: [] }; // earnings and dividends of the symbol (events.js)
+    this.eventSlots = [];
+    this.eventBar = null;
     this.drag = null;
 
     this.drawings = new DrawingLayer({
@@ -833,8 +837,22 @@ export class ChartView {
       daily: this.tf.daily,
       precision: this.meta?.precision ?? 2,
       decimalComma: (1.5).toLocaleString(locale).includes(','),
+      fx: this.priceFxOption(),
       onChange: (patch) => this.drawings.updateSelected(patch),
     });
+  }
+
+  /** For the price boxes of the editor: the chosen currency and the conversions, or null (off, same currency, no rate). */
+  priceFxOption() {
+    const cur = this.drawings.currency;
+    const target = fxTarget();
+    if (!this.drawings.fxOn || !cur || !target || unitOf(cur)?.code === target) return null;
+    return {
+      code: target,
+      digits: new Intl.NumberFormat(locale, { style: 'currency', currency: target }).resolvedOptions().maximumFractionDigits,
+      toFx: (v) => toTarget(v, cur, target),
+      fromFx: (x) => { const r = toTarget(1, cur, target); return r ? x / r : null; },
+    };
   }
 
   togglePointEditor(anchor) {
@@ -968,6 +986,7 @@ export class ChartView {
     this.applyPaperLines();
     this.paperMarkers = null;
     this.applyPaperMarkers();
+    this.applyEventMarkers();
   }
 
   baselinePrice() {
@@ -1731,6 +1750,10 @@ export class ChartView {
     this.historyEnd = null;
     this.histAsk = null;
     this.histDeclined = false;
+    this.events = { dividends: [], earnings: [] };
+    this.eventSlots = [];
+    if (this.eventBar) this.eventBar.textContent = ''; // the old symbol's badges go with it
+    this.hideEventTip();
     this.q('.overlay.loading').hidden = false;
     this.showError(null);
     this.setStatus('connecting');
@@ -1778,6 +1801,7 @@ export class ChartView {
       if (this.state.chartType === 'columns') this.main.applyOptions({ base: this.columnsBase() });
       this.drawings.setContext(this.state.symbol, tf.sec);
       this.renderAll(true);
+      this.loadEventData(gen);
       this.updateTitle();
       this.applyAlertLines();
       this.setExtended(null); // a new symbol starts without an extended-hours price
@@ -1960,6 +1984,7 @@ export class ChartView {
     if (resetView && this.bars.length) this.resetView();
     this.updateLegend(this.lastCrosshair);
     this.applyPaperMarkers();
+    this.applyEventMarkers();
     this.updateQuickTrade();
     this.updateToLatest();
   }
@@ -2453,6 +2478,102 @@ export class ChartView {
     this.paperFills = fills;
     this.applyPaperMarkers();
   }
+
+  /** Fetches the symbol's earnings and dividends (a stock on the Wickline server) and marks them. */
+  async loadEventData(gen) {
+    const sym = this.state.symbol;
+    // The candles come first, and a quick run through several symbols asks nothing for the ones passed by.
+    await new Promise((r) => setTimeout(r, 1500));
+    if (gen !== this.loadGen || sym !== this.state.symbol) return;
+    const ev = await loadEvents(sym);
+    if (gen !== this.loadGen || sym !== this.state.symbol) return;
+    this.events = ev;
+    this.applyEventMarkers();
+  }
+
+  /**
+   * The E and D badges sit on the time axis, at the date of the event (upcoming ones too, to the right of the last
+   * candle), like TradingView's. The strip is an overlay on the axis; the badges follow the chart when it scrolls.
+   */
+  applyEventMarkers() {
+    if (!this.main) return;
+    const times = this.bars.map((b) => b.time);
+    this.eventSlots = placeEvents(this.events, times, this.meta?.tzOffset || 0, { ...eventSettings(), span: this.tf.sec });
+    if (!this.eventBar) {
+      if (!this.eventSlots.length) return;
+      this.eventBar = document.createElement('div');
+      this.eventBar.className = 'ev-bar';
+      this.chartEl.parentElement.appendChild(this.eventBar);
+      this.chart.timeScale().subscribeVisibleLogicalRangeChange(() => this.positionEventBadges());
+    }
+    this.eventBar.textContent = '';
+    this.eventSlots.forEach((slot, k) => {
+      const b = document.createElement('div');
+      b.className = 'ev-badge';
+      b.dataset.kind = slot.kind;
+      if (slot.future) b.classList.add('future');
+      b.textContent = slot.kind === 'earnings' ? 'E' : 'D';
+      b.addEventListener('mouseenter', () => this.showEventTip(k, b));
+      b.addEventListener('mouseleave', () => this.hideEventTip());
+      this.eventBar.appendChild(b);
+    });
+    this.hideEventTip();
+    this.positionEventBadges();
+  }
+
+  positionEventBadges() {
+    const bar = this.eventBar;
+    if (!bar) return;
+    const ts = this.chart.timeScale();
+    const host = this.chartEl;
+    const axisH = ts.height?.() || 26;
+    const plotW = ts.width?.() || host.clientWidth;
+    bar.style.left = `${host.offsetLeft}px`;
+    bar.style.top = `${host.offsetTop + host.clientHeight - axisH}px`;
+    bar.style.width = `${plotW}px`;
+    bar.style.height = `${axisH}px`;
+    const taken = new Map(); // two badges on one date sit side by side
+    [...bar.children].forEach((el, k) => {
+      const slot = this.eventSlots[k];
+      const x = slot ? ts.logicalToCoordinate(slot.i) : null;
+      const gone = x == null || x < 0 || x > plotW;
+      el.hidden = gone;
+      if (gone) return;
+      const n = taken.get(Math.round(x)) || 0;
+      taken.set(Math.round(x), n + 1);
+      el.style.left = `${x - 9 + n * 20}px`;
+    });
+  }
+
+  /** A dividend amount in the symbol's currency (a pence quote in pounds), or a plain number. */
+  eventMoney(amount) {
+    const u = unitOf(this.meta?.currency);
+    if (!u) return null;
+    try {
+      return new Intl.NumberFormat(locale, { style: 'currency', currency: u.code, minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount / u.per);
+    } catch { return null; }
+  }
+
+  /** The text box above the E or D badge under the pointer. */
+  showEventTip(k, badge) {
+    const slot = this.eventSlots[k];
+    if (!slot) return;
+    if (!this.eventTip) {
+      this.eventTip = document.createElement('div');
+      this.eventTip.className = 'ev-tip';
+      this.chartEl.parentElement.appendChild(this.eventTip);
+    }
+    const tip = this.eventTip;
+    tip.innerHTML = describeEvents(slot, (v) => (v == null ? null : this.eventMoney(v))).map((l) => `<div>${esc(l)}</div>`).join('');
+    tip.dataset.kind = slot.kind;
+    tip.hidden = false;
+    const host = this.chartEl;
+    const x = Math.max(0, Math.min(badge.offsetLeft + this.eventBar.offsetLeft - host.offsetLeft - tip.offsetWidth / 2 + 9, host.clientWidth - tip.offsetWidth - 8));
+    tip.style.left = `${host.offsetLeft + x}px`;
+    tip.style.top = `${this.eventBar.offsetTop - tip.offsetHeight - 6}px`;
+  }
+
+  hideEventTip() { if (this.eventTip) this.eventTip.hidden = true; }
 
   applyPaperMarkers() {
     if (!this.main) return;

@@ -30,6 +30,7 @@ import { overnightBars, mergeOvernight } from './lib/overnight.mjs';
 import { cleanHookUrl, cleanAlerts, cleanIds, syncAlerts, checkService } from './lib/alert-hook.mjs';
 import { DEVICE_KEYS, SETTINGS_LIMIT, cleanSettings, readSettingsFile, resolveSettingsPath, updateSettings, writeSettings } from './lib/settings-file.mjs';
 import { monthOf } from './lib/history-store.mjs';
+import { hasCompanyEvents, shapeChartEarnings, shapeDividends, shapeEarningsRows, shapeUpcoming, mergeEarnings } from './lib/events.mjs';
 import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
 import os from 'node:os';
 
@@ -1165,11 +1166,109 @@ async function yahooCalendar(entityIdType, includeFields, operands, sortField, s
     signal: AbortSignal.timeout(15000),
   });
   if ((r.status === 401 || r.status === 403) && retry) { await getYahooSession(true); return yahooCalendar(entityIdType, includeFields, operands, sortField, sortType, offset, false); }
-  if (!r.ok) throw new Error(`Yahoo calendar HTTP ${r.status}`);
+  if (!r.ok) throw new Error(`Yahoo calendar HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 160)}`.trim());
   const doc = (await r.json()).finance?.result?.[0]?.documents?.[0];
   if (!doc) return [];
   const cols = doc.columns.map((c) => c.id);
   return doc.rows.map((row) => Object.fromEntries(cols.map((c, i) => [c, row[i]])));
+}
+
+// Earnings dates and dividends of one stock, for the E and D markers on the chart (lib/events.mjs shapes them).
+// Dividends come from the chart data; earnings from Yahoo's calendar for that ticker, or the chart's own earnings
+// events when the calendar has none. Kept for six hours; a failure isn't kept, so the next look tries again.
+const eventsCache = new Map();
+// One events request at a time, and never ahead of the charts: the events are a bonus, the candles come first.
+let eventsQueue = Promise.resolve();
+function queuedEvents(symbol) {
+  const p = eventsQueue.then(() => yahooEvents(symbol), () => yahooEvents(symbol));
+  eventsQueue = p.catch(() => {});
+  return p;
+}
+let eventsPause = 0;
+// Kept with the downloaded history (lib/history-store.mjs: a series of its own, under its size limit): a stock's events
+// stay across restarts, so Yahoo is asked again after six hours only, and when it can't be reached the kept ones are shown.
+const eventsKey = (symbol) => ({ provider: 'yahoo-events', symbol, interval: 'events' });
+
+/** Past events don't change: the ones kept stay, fetched ones win (an estimate becomes the real figure). */
+function unionByDay(kept, fresh) {
+  const days = new Set(fresh.map((e) => Math.floor(e.t / 86400)));
+  const now = Date.now() / 1000;
+  return fresh.concat((kept || []).filter((e) => e.t < now && !days.has(Math.floor(e.t / 86400)))).sort((a, b) => a.t - b.t);
+}
+
+async function yahooEvents(symbol, diag = null) {
+  const hit = eventsCache.get(symbol);
+  if (!diag && hit && Date.now() - hit.t < 6 * 3600 * 1000) return hit.body;
+  const stored = diag || !history ? null : await history.store.readBlob(eventsKey(symbol), 'events');
+  const old = stored?.v?.body;
+  if (old && Date.now() - stored.t < (stored.v.partial ? 30 * 60e3 : 6 * 3600e3)) return old;
+  try {
+    return await yahooEventsFetch(symbol, diag, old);
+  } catch (e) {
+    if (old) return old; // Yahoo can't be reached or refuses: the kept events are better than none
+    throw e;
+  }
+}
+
+async function yahooEventsFetch(symbol, diag, kept) {
+  const day = (d) => new Date(Date.now() + d * 86400e3).toISOString().slice(0, 10);
+  const operands = [{ operator: 'eq', operands: ['ticker', symbol] }, { operator: 'gte', operands: ['startdatetime', day(-365 * 8)] }, { operator: 'lte', operands: ['startdatetime', day(400)] }];
+  const note = (name, v) => { if (diag) diag[name] = v; };
+  const summary = async () => {
+    const sess = await getYahooSession();
+    const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=calendarEvents,summaryDetail&crumb=${encodeURIComponent(sess.crumb)}`;
+    const r = await fetch(url, { headers: { 'User-Agent': UA, Cookie: sess.cookie }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`Yahoo quoteSummary HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 160)}`.trim());
+    const j = await r.json();
+    note('summaryRaw', j?.quoteSummary?.result?.[0]?.calendarEvents ?? j?.quoteSummary?.error ?? null);
+    return j;
+  };
+  if (Date.now() < eventsPause) throw new Error('Yahoo events paused');
+  const [chart, up] = await Promise.allSettled([
+    yahooGet(`/v8/finance/chart/${encodeURIComponent(symbol)}?range=max&interval=1mo&events=div%7Cearn`, 6 * 3600 * 1000),
+    summary(),
+  ]);
+  const calls = [];
+  const FIELDS = { earnings: ['ticker', 'companyshortname', 'eventname', 'startdatetime', 'startdatetimetype', 'epsestimate', 'epsactual', 'epssurprisepct'], sp_earnings: EARN_FIELDS };
+  const calendar = async (type) => {
+    try {
+      const rows = await yahooCalendar(type, FIELDS[type], operands, 'startdatetime', 'DESC', 0, false);
+      note(`calendar:${type}`, { rows: rows.length, first: rows[0] ?? null });
+      return rows;
+    } catch (e) { calls.push(e); note(`calendar:${type}`, { error: String(e.message) }); return null; }
+  };
+  let calRows = await calendar('earnings');
+  // Empty, refused or not up to date (its newest reported quarter is months old: seen with NVDA, whose rows stopped in mid-2025):
+  // the other kind of calendar is asked as well and the two are put together. Not after "too many requests".
+  const newest = Math.max(0, ...shapeEarningsRows(calRows).filter((e) => e.act != null).map((e) => e.t));
+  if (!(newest > Date.now() / 1000 - 100 * 86400) && !calls.some((e) => /429/.test(String(e?.message)))) {
+    const more = await calendar('sp_earnings');
+    if (more?.length) calRows = (calRows || []).concat(more);
+  }
+  note('chart', chart.status === 'fulfilled' ? { dividends: Object.keys(chart.value?.chart?.result?.[0]?.events?.dividends || {}).length, earningsEvents: Object.keys(chart.value?.chart?.result?.[0]?.events?.earnings || {}).length } : { error: String(chart.reason?.message) });
+  if (up.status === 'rejected') note('summary', { error: String(up.reason?.message) });
+  const failed = [chart, up].filter((x) => x.status === 'rejected').map((x) => x.reason).concat(calls);
+  if (failed.some((e) => /429/.test(String(e?.message)) || e?.status === 429)) eventsPause = Date.now() + 15 * 60 * 1000;
+  if (chart.status === 'rejected' && up.status === 'rejected' && !calRows?.length && !diag) { eventsCache.set(symbol, { t: Date.now() - 5.5 * 3600 * 1000, body: kept || { symbol, dividends: [], earnings: [] } }); throw failed[0]; } // not asked again for half an hour
+  const ok = (x) => (x.status === 'fulfilled' ? x.value : null);
+  const dividends = chart.status === 'fulfilled' ? shapeDividends(chart.value) : [];
+  let earnings = shapeEarningsRows(calRows);
+  if (!earnings.length && chart.status === 'fulfilled') earnings = shapeChartEarnings(chart.value);
+  const upcoming = shapeUpcoming(ok(up));
+  earnings = mergeEarnings(earnings, upcoming.earnings);
+  const ex = upcoming.exDividend;
+  if (ex && !dividends.some((d) => Math.abs(d.t - ex.t) < 3 * 86400)) dividends.push({ t: ex.t, amt: ex.amt });
+  dividends.sort((a, b) => a.t - b.t);
+  const body = { symbol, dividends: unionByDay(kept?.dividends, dividends), earnings: unionByDay(kept?.earnings, earnings) };
+  if (diag) return body;
+  if (history) {
+    const key = eventsKey(symbol);
+    history.store.writeBlob(key, 'events', { body, partial: failed.length > 0 }) // a partial answer counts half an hour only
+      .then(() => history.store.enforceCap([key, ...history.busyKeys()])).catch(() => {});
+  }
+  eventsCache.set(symbol, { t: failed.length ? Date.now() - 5.5 * 3600 * 1000 : Date.now(), body }); // a partial answer is kept only half an hour
+  if (eventsCache.size > 300) eventsCache.delete(eventsCache.keys().next().value);
+  return body;
 }
 
 let fomcCache = { t: 0, events: [] };
@@ -1400,7 +1499,7 @@ function sendJson(res, status, body) {
 
 async function handleApi(url, req, res) {
   const p = url.searchParams;
-  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'wickline', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', ...(history ? ['history'] : [])] });
+  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'wickline', version: VERSION, features: ['yahoo', 'events', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', ...(history ? ['history'] : [])] });
   if (url.pathname.startsWith('/api/history/')) return handleHistory(url, req, res);
   if (url.pathname === '/api/yahoo/stream') return handleStream(url, req, res);
   try {
@@ -1416,6 +1515,17 @@ async function handleApi(url, req, res) {
       const symbol = p.get('symbol');
       if (!symbol) return sendJson(res, 400, { error: 'symbol required' });
       return sendJson(res, 200, await yahooChart(symbol, p.get('tf') || '1D', p.get('live') === '1', p.get('prepost') === '1'));
+    }
+    if (url.pathname === '/api/yahoo/events') {
+      const symbol = (p.get('symbol') || '').trim();
+      if (!symbol || symbol.length > 24) return sendJson(res, 400, { error: 'symbol required' });
+      if (!hasCompanyEvents(symbol)) return sendJson(res, 200, { symbol, dividends: [], earnings: [] });
+      if (p.get('debug') === '1') { // what each of Yahoo's answers held, for finding out why something is missing
+        const diag = {};
+        const body = await yahooEvents(symbol, diag).catch((e) => ({ error: String(e.message) }));
+        return sendJson(res, 200, { ...body, debug: diag });
+      }
+      return sendJson(res, 200, await queuedEvents(symbol));
     }
     if (url.pathname === '/api/yahoo/ext') {
       const symbols = (p.get('symbols') || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 60);

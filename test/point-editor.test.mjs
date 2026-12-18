@@ -1,7 +1,7 @@
 // The point editor (public/js/point-editor.js, issue #6): which fields each drawing has, the date box,
 // typed prices and the patches it applies. Run: node test/point-editor.test.mjs
 import assert from 'node:assert/strict';
-import { editablePoints, timeToInput, inputToTime, parsePrice, pointPatch, LABEL_TOOLS, labelPosDefault } from '../public/js/point-editor.js';
+import { editablePoints, timeToInput, inputToTime, parsePrice, pointPatch, LABEL_TOOLS, labelPosDefault, fmtFx } from '../public/js/point-editor.js';
 
 let n = 0;
 const ok = (name, fn) => { fn(); n++; console.log(`  ok ${name}`); };
@@ -61,6 +61,17 @@ ok('a label sits where it always did until the user moves it (#18)', () => {
   assert.equal(labelPosDefault('vline'), 'left', 'a vertical line: at the top');
   assert.equal(labelPosDefault('rect'), 'center', 'a rectangle: in its middle');
   assert.equal(labelPosDefault('trend'), 'center', 'a line: above its middle');
+});
+
+ok('fmtFx: a price in the chosen currency for the second price box', () => {
+  const fx = (rate) => ({ code: 'EUR', digits: 2, toFx: (v) => v * rate, fromFx: (x) => x / rate });
+  assert.equal(fmtFx(100, { fx: fx(0.9) }), '90');
+  assert.equal(fmtFx(123.456, { fx: fx(0.9) }), '111.11');
+  assert.equal(fmtFx(123.456, { fx: fx(0.9), decimalComma: true }), '111,11');
+  assert.equal(fmtFx(0.5, { fx: fx(0.9) }), '0.45');
+  assert.equal(fmtFx(0.0012345, { fx: fx(0.9) }), '0.001111', 'small amounts keep their digits');
+  assert.equal(fmtFx(100, { fx: { ...fx(1), toFx: () => null } }), '', 'no rate yet: no box');
+  assert.equal(fmtFx(100, {}), '', 'no currency tags: no box');
 });
 
 console.log(`point-editor: ${n} checks passed`);

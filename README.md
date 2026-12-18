@@ -4,6 +4,7 @@ A fork for keptaduaonas great wickline project.
 
 New features:
 - Prices in a second currency for every drawing tool: euros by default; Settings → **Currency beside prices** picks another well-known one (USD, GBP, CHF, JPY, CAD, AUD, CNY, SEK, NOK, DKK, PLN, CZK, INR) or **Off**. The currency button in the drawing toolbar still switches the values on and off. Nothing is shown for a symbol quoted in the chosen currency itself.
+- Earnings and dividends on the chart: round **E** (earnings) and **D** (ex-dividend) badges on the date axis, like TradingView, for past events and upcoming ones (hollow badge, to the right of the last candle; hover: EPS estimate / actual / surprise, before open / after close, dividend amount). Yahoo stocks and ETFs only, needs the Wickline server (desktop app). Settings → **Earnings / Dividends** toggles them. The events of every stock you open are kept with the downloaded history (same size limit and **Delete** button), so Yahoo is asked again after six hours only and the kept ones show when Yahoo can't be reached.
 - Settings are stored in a file located at WICKLINE_SETTINGS_FILE variable
 - Templates for every drawing tool
 - Flexible watchlist, multiple watchlists, flaggin in watchlist

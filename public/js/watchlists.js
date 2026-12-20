@@ -5,7 +5,7 @@
 // into the first list, so nothing is lost. All functions are pure and return a new state;
 // test/watchlists.test.mjs covers them, app.js draws the picker.
 
-import { cleanList } from './watchlist.js';
+import { cleanList, symbolsOf } from './watchlist.js';
 
 export const MAX_NAME = 40;
 export const MAX_LISTS = 50;
@@ -106,4 +106,19 @@ export function removeList(state, id) {
   const lists = state.lists.filter((l) => l.id !== id);
   const active = state.active === id ? lists[Math.max(0, i - 1)].id : state.active;
   return { lists, active };
+}
+
+/** The lists (names) that hold `full`, in order. */
+export const listsWith = (state, full) => state.lists.filter((l) => symbolsOf(l.items).includes(full));
+
+/**
+ * Puts `full` at the end of the list `id` or, when it is in it already, takes it out: { state, added }.
+ * Any list, not only the shown one; an unknown id changes nothing.
+ */
+export function toggleInList(state, id, full) {
+  const list = state.lists.find((l) => l.id === id);
+  if (!list || !full) return { state, added: false };
+  const has = symbolsOf(list.items).includes(full);
+  const items = cleanList(has ? list.items.filter((e) => e !== full) : [...list.items, full]) || [];
+  return { state: { ...state, lists: state.lists.map((l) => (l.id === id ? { ...l, items } : l)) }, added: !has };
 }

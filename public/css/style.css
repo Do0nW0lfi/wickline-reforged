@@ -368,6 +368,15 @@ body.popout .hide-popout { display: none; }
 .lg-title .lg-name { font-size: 15px; font-weight: 600; color: var(--text-strong); padding-left: 0; }
 .charts:not([data-layout="1"]):not(.has-max) .lg-title .lg-name { font-size: 13px; }
 .lg-meta { color: var(--muted); }
+.lg-wl {
+  align-self: center; width: 20px; height: 20px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center;
+  font-size: 15px; line-height: 1; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); cursor: pointer; pointer-events: auto;
+}
+.lg-wl:hover { color: var(--accent-text); border-color: var(--accent); }
+.lg-wl.on { color: var(--accent-text); font-size: 12px; }
+.lg-wl[hidden] { display: none; }
+.wl-add-menu .layout-opt { gap: 8px; }
+.wl-add-tick { width: 14px; text-align: center; color: var(--accent-text); }
 /* One eye for all the indicators (issue #19). */
 .lg-all {
   align-self: center; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 4px;
@@ -625,6 +634,17 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .wl-flag { flex: none; width: 0; height: 18px; overflow: hidden; border-radius: 4px; display: grid; place-items: center; color: var(--muted); opacity: 0; } /* takes no room until the row is hovered or flagged */
 .wl-row:hover .wl-flag, .wl-flag:focus-visible, .wl-row.flagged .wl-flag { width: 18px; opacity: 0.55; }
 .wl-flag:hover { opacity: 1; background: var(--panel); }
+.wl-note { flex: none; width: 0; height: 18px; overflow: hidden; border-radius: 4px; display: grid; place-items: center; color: var(--muted); opacity: 0; }
+.wl-row:hover .wl-note, .wl-note:focus-visible, .wl-row.noted .wl-note { width: 18px; opacity: 0.55; }
+.wl-note:hover { opacity: 1; background: var(--panel); }
+.wl-row.noted .wl-note { opacity: 1; color: var(--accent-text); }
+@media (hover: none) { .wl-note { width: 18px; opacity: 0.55; } }
+.note-editor { width: 280px; }
+.note-editor textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 84px; max-height: 260px; padding: 8px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.note-editor textarea:focus { outline: none; border-color: var(--accent); }
+.ne-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.ne-count { margin-right: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ne-foot [hidden] { display: none; }
 .wl-row.flagged .wl-flag { opacity: 1; color: var(--fc); }
 .wl-row.flagged::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 2px 2px 0; background: var(--fc); }
 @media (hover: none) { .wl-flag { width: 18px; opacity: 0.55; } }

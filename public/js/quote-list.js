@@ -5,6 +5,7 @@ import { QuoteStream, displayTicker } from './datafeed.js';
 import { nameFor, rememberName } from './names.js';
 import { flagColor } from './flags.js';
 import { openFlagMenu } from './flag-menu.js';
+import { openNoteEditor } from './note-editor.js';
 import { esc, formatNumber, smartDecimals, fixed } from './util.js';
 import { SESSION_COLORS } from './ext-hours.js';
 import { t } from './i18n.js';
@@ -12,6 +13,7 @@ import { t } from './i18n.js';
 const ICON_STAR = '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="currentColor"/></svg>';
 const ICON_ARROW = '<svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_FLAG = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M6 3v18M6 4.5h11l-2.5 4 2.5 4H6" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+const ICON_NOTE = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15 20v-4h4M8.5 9h7M8.5 12.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const DRAG_START = 5; // pixels the pointer moves before a press becomes a drag
 
 export class QuoteList {
@@ -20,6 +22,7 @@ export class QuoteList {
    *       empty: text when the list is empty,
    *       onMove(from, to): rows can be dragged; the entry at index `from` goes before the one at `to`,
    *       flagOf(full) → a flag id or null, onFlag(full, id | null) → a flag button on every row (the watchlist's),
+   *       noteOf(full) → the symbol's note text or '', onNote(full, text) → a note button on every row (the watchlist's),
    *       ext: true → under the price and the change, a US stock's last pre-market / after-hours / overnight price and its change from the regular close,
    *       sections: { onToggle(name), onRename(name, newName), onRemove(name) } for section rows.
    */
@@ -46,6 +49,16 @@ export class QuoteList {
       if (flag) {
         const sym = row.dataset.sym;
         openFlagMenu(flag, this.opts.flagOf?.(sym) ?? null, (id) => { this.opts.onFlag?.(sym, id); this.refreshFlags(); });
+        return;
+      }
+      const note = e.target.closest('.wl-note');
+      if (note) {
+        const sym = row.dataset.sym;
+        openNoteEditor(note, {
+          title: t('wl.note.heading', { ticker: displayTicker(sym) }),
+          text: this.opts.noteOf?.(sym) ?? '',
+          onSave: (text) => { this.opts.onNote?.(sym, text); this.refreshNotes(); },
+        });
         return;
       }
       if (e.target.closest('.wl-star')) { this.opts.onStar?.(row.dataset.sym); this.refreshStars(); return; }
@@ -104,13 +117,26 @@ export class QuoteList {
     for (const [full, q] of this.quotes) this.paint(full, q, false);
     this.refreshStars();
     this.refreshFlags();
+    this.refreshNotes();
   }
 
   /** The ticker line: the ticker and (in the watchlist) the flag button. */
   tickerHtml(full) {
     const b = `<b>${esc(displayTicker(full))}</b>`;
     if (!this.opts.onFlag) return b;
-    return `<span class="wl-t">${b}<button class="wl-flag" title="${esc(t('wl.flag.title'))}" aria-label="${esc(t('wl.flag.title'))}">${ICON_FLAG}</button></span>`;
+    const note = this.opts.onNote ? `<button class="wl-note" title="${esc(t('wl.note.add'))}" aria-label="${esc(t('wl.note.add'))}">${ICON_NOTE}</button>` : '';
+    return `<span class="wl-t">${b}<button class="wl-flag" title="${esc(t('wl.flag.title'))}" aria-label="${esc(t('wl.flag.title'))}">${ICON_FLAG}</button>${note}</span>`;
+  }
+
+  /** Marks each row that has a note: the button stays visible and its tooltip is the note. */
+  refreshNotes() {
+    if (!this.opts.onNote) return;
+    for (const row of this.el.querySelectorAll('.wl-row')) {
+      const text = this.opts.noteOf?.(row.dataset.sym) || '';
+      row.classList.toggle('noted', !!text);
+      const btn = row.querySelector('.wl-note');
+      if (btn) btn.title = btn.ariaLabel = text ? text.slice(0, 300) : t('wl.note.add');
+    }
   }
 
   /** Shows each row's flag: its color on the button and a stripe at the row's edge. */

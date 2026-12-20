@@ -26,10 +26,11 @@ import { FavoriteToolsState, FavoriteToolsBar } from './favorite-tools.js';
 import { MiddleMouseEraser } from './middle-mouse-eraser.js';
 import { SymbolSearch } from './search.js';
 import { QuoteList } from './quote-list.js';
+import { loadNotes, setNote } from './notes.js';
 import { cleanList, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry } from './watchlist.js';
 import { initSideResize } from './side-resize.js';
 import { loadFlags, setFlag } from './flags.js';
-import { activeList, addList, loadLists, removeList, renameList, selectList, setCollapsed, setItems, MAX_NAME } from './watchlists.js';
+import { activeList, addList, listsWith, loadLists, removeList, renameList, selectList, setCollapsed, setItems, toggleInList, MAX_NAME } from './watchlists.js';
 import { MarketBrowser } from './market-browser.js';
 import { MARKET_GROUPS } from './markets.js';
 import { AlertManager, CONDITIONS, alertText, chime } from './alerts.js';
@@ -237,6 +238,8 @@ function createView(state) {
     onSettings: () => openSettings(),
     onCreateAlert: (x, price) => openAlertDialog(x.state.symbol, price, x.meta.precision),
     onEditAlertLine: (x, id) => { setActive(x); openAlertLineDialog(id); },
+    watchNames: (symbol) => { try { return listsWith(wlState, symbol).map((l) => l.name); } catch { return null; } }, // null while the lists aren't loaded yet
+    onWatchlistMenu: (x, button) => openWatchMenu(x.state.symbol, button),
   });
   v.setAlerts(alerts.items);
   return v;
@@ -1339,12 +1342,20 @@ function saveLists() {
 }
 const saveCollapsed = () => { wlState = setCollapsed(wlState, [...collapsedSections]); saveLists(); };
 let flags = loadFlags(store.get('flags', null)); // symbol -> flag color id, for every watchlist
+let notes = loadNotes(store.get('notes', null)); // symbol -> a short note, for every watchlist
 const watchlistList = new QuoteList($('#wl-rows'), {
   ext: true, // pre-market / after-hours / overnight price under the regular one
   flagOf: (full) => flags[full] ?? null,
   onFlag: (full, id) => {
     flags = setFlag(flags, full, id);
     store.set('flags', flags);
+  },
+  noteOf: (full) => notes[full] || '',
+  onNote: (full, text) => {
+    const next = setNote(notes, full, text);
+    if (next === notes) return;
+    notes = next;
+    store.set('notes', notes);
   },
   onSelect: (full) => activeView?.setSymbol(full),
   onRemove: (full) => setWatchlist(watchSymbols.filter((s) => s !== full)),
@@ -1378,7 +1389,38 @@ function setWatchlist(list) {
     : { full: e })));
   watchlistList.setActive(activeView?.state.symbol);
   marketsList.refreshStars();
+  syncWatchButtons();
 }
+
+const syncWatchButtons = () => views.forEach((v) => v.syncWatchButton());
+
+/** The "+" beside a chart's title: a menu of the watchlists; a click puts the symbol in a list or takes it out. */
+const wlAddMenu = document.createElement('div');
+wlAddMenu.className = 'menu wl-add-menu';
+wlAddMenu.hidden = true;
+document.body.append(wlAddMenu);
+function openWatchMenu(symbol, anchor) {
+  if (!wlAddMenu.hidden && wlAddMenu.dataset.symbol === symbol) { wlAddMenu.hidden = true; return; }
+  wlAddMenu.dataset.symbol = symbol;
+  const has = new Set(listsWith(wlState, symbol).map((l) => l.id));
+  wlAddMenu.innerHTML = `<div class="menu-title">${esc(t('chart.wlMenuTitle', { ticker: displayTicker(symbol) }))}</div>${wlState.lists.map((l) =>
+    `<button type="button" class="layout-opt${has.has(l.id) ? ' on' : ''}" data-list="${esc(l.id)}"><span class="wl-add-tick">${has.has(l.id) ? '✓' : ''}</span><span>${esc(l.name)}</span></button>`).join('')}`;
+  openMenu(wlAddMenu, anchor);
+}
+wlAddMenu.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-list]');
+  if (!b) return;
+  const symbol = wlAddMenu.dataset.symbol;
+  wlAddMenu.hidden = true;
+  const r = toggleInList(wlState, b.dataset.list, symbol);
+  const name = r.state.lists.find((l) => l.id === b.dataset.list)?.name || '';
+  if (b.dataset.list === wlState.active) setWatchlist(r.state.lists.find((l) => l.id === wlState.active).items); // the shown list: redrawn
+  else { wlState = r.state; saveLists(); syncWatchButtons(); marketsList.refreshStars(); }
+  toast(t(r.added ? 'chart.wlAdded' : 'chart.wlRemoved', { ticker: displayTicker(symbol), list: name }));
+});
+document.addEventListener('mousedown', (e) => {
+  if (!wlAddMenu.hidden && !wlAddMenu.contains(e.target) && !e.target.closest('.lg-wl')) wlAddMenu.hidden = true;
+});
 
 // The picker above the list: choose, add, rename (a text box in place of the menu) and delete a watchlist.
 const wlSelect = $('#wl-lists');
@@ -1386,6 +1428,7 @@ function renderWatchlistPicker() {
   wlSelect.innerHTML = wlState.lists.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
   wlSelect.value = wlState.active;
   $('#wl-list-del').disabled = wlState.lists.length < 2;
+  syncWatchButtons(); // a list was renamed or deleted: the charts' "+" names it
 }
 
 /** The shown list changed (chosen, added, deleted): load its symbols and closed sections. */

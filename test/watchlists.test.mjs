@@ -1,7 +1,7 @@
 // Tests for several watchlists (public/js/watchlists.js).
 import assert from 'node:assert/strict';
 import {
-  loadLists, activeList, setItems, setCollapsed, selectList, addList, renameList, removeList, uniqueListName, MAX_LISTS,
+  loadLists, activeList, setItems, setCollapsed, selectList, addList, renameList, removeList, uniqueListName, MAX_LISTS, listsWith, toggleInList,
 } from '../public/js/watchlists.js';
 
 let failed = 0;
@@ -114,6 +114,23 @@ test('the state survives a save and a load unchanged', () => {
   s = addList(s, 'Crypto', () => 'x').state;
   s = setItems(s, ['BTC', 'ETH']);
   assert.deepEqual(loadLists(JSON.parse(JSON.stringify(s)), null, null, DEF), s);
+});
+
+test('"+" beside the title: a symbol goes into any list or out of it, and the lists that hold it are known', () => {
+  let s = loadLists(null, ['A', '§Tech', 'B'], [], DEF);
+  s = addList(s, 'Crypto', () => 'x').state; // active: the new, empty list
+  const first = s.lists[0].id;
+  assert.deepEqual(listsWith(s, 'A').map((l) => l.name), ['Watchlist']);
+  let r = toggleInList(s, first, 'C'); // not the shown list
+  assert.equal(r.added, true);
+  assert.deepEqual(r.state.lists[0].items, ['A', '§Tech', 'B', 'C']);
+  assert.deepEqual(r.state.lists[1].items, [], 'the other list is untouched');
+  assert.equal(r.state.active, s.active, 'the shown list stays the shown one');
+  r = toggleInList(r.state, first, 'A');
+  assert.equal(r.added, false);
+  assert.deepEqual(r.state.lists[0].items, ['§Tech', 'B', 'C']);
+  assert.deepEqual(toggleInList(s, 'nope', 'A'), { state: s, added: false });
+  assert.deepEqual(listsWith(toggleInList(s, 'x', 'A').state, 'A').map((l) => l.name), ['Watchlist', 'Crypto'], 'in two lists');
 });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

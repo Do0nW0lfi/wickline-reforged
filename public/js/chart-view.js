@@ -344,7 +344,7 @@ export class ChartView {
     this.el.innerHTML = `
       <div class="chart-host"></div>
       <div class="legend">
-        <div class="lg-title"><span class="lg-name"></span><span class="lg-meta"></span>
+        <div class="lg-title"><span class="lg-name"></span><button type="button" class="lg-wl" hidden></button><span class="lg-meta"></span>
           <button class="lg-all" data-act="all-eye" hidden></button>
           <div class="qt" hidden>
             <button class="qt-sell" data-qt="sell" title="${t('chart.qtSellTitle')}"><small>${t('common.sell')}</small><b class="qt-px">—</b></button>
@@ -719,6 +719,9 @@ export class ChartView {
       else if (btn.dataset.act === 'code') this.hooks.onEditScript?.(this, this.live.get(id)?.inst.scriptId);
       else this.openSettings(id, btn);
     };
+    const wl = this.q('.lg-wl');
+    for (const type of ['mousedown', 'dblclick']) wl.addEventListener(type, (e) => e.stopPropagation());
+    wl.addEventListener('click', (e) => { e.stopPropagation(); this.hooks.onWatchlistMenu?.(this, wl); });
     this.q('.legend').addEventListener('click', onLegendClick);
     this.q('.pane-legends').addEventListener('click', onLegendClick);
 
@@ -2653,6 +2656,21 @@ export class ChartView {
     const named = m.name && m.name !== ticker && this.feed;
     this.q('.lg-name').textContent = named ? `${ticker} · ${m.name}` : ticker;
     this.q('.lg-meta').textContent = `${this.tf.label} · ${(this.feed && m.exchange) || sourceName(this.state.symbol)}`;
+    this.syncWatchButton();
+  }
+
+  /** The "+" beside the title: add the symbol to a watchlist; a tick (and the lists' names) when it is in one already. */
+  syncWatchButton() {
+    const b = this.q('.lg-wl');
+    const names = this.hooks.watchNames?.(this.state.symbol);
+    b.hidden = !names;
+    if (!names) return;
+    const on = names.length > 0;
+    const title = on ? t('chart.wlIn', { names: names.join(', ') }) : t('chart.wlAdd');
+    b.textContent = on ? '✓' : '+';
+    b.classList.toggle('on', on);
+    b.title = title;
+    b.setAttribute('aria-label', title);
   }
 
   entryLabel(entry) {

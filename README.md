@@ -168,7 +168,7 @@ A free, open-source charting platform.
 - **Drawing tools:**
   - **Lines:** trend line, ray, extended line, arrow.
   - **Levels:** horizontal line, horizontal ray, vertical line, anchored VWAP (the volume-weighted average price from the bar you click on). An anchored VWAP can also show selectable 1σ/2σ/3σ deviation bands (volume-weighted standard deviation), with its own gear panel.
-  - **Shapes & text:** rectangle, parallel channel, text.
+  - **Shapes & text:** rectangle, parallel channel, text. A selected rectangle has eight handles: drag a corner to move that corner, or the dot in the middle of an edge to move just that side.
   - **Arrow symbols:** up and down arrows with an optional label (a count, a note…) and an adjustable size; the label and the arrow scale together.
   - **Volume:** fixed-range volume profile — click the start and end bars to see volume by price, with POC and the value area (VAH/VAL). It stays anchored to that range and recalculates if you drag either end. Its gear sets placement (bars grow left or right), width (% of the box), row layout (a fixed number of rows, or ticks per row), volume type (up/down or total), how a bar's volume spreads across rows (uniform, or a normal curve centred in the bar), value-area volume %, the up/down and value-area colors, and which of VAH, VAL, POC to show — each level has its own line-color picker.
   - **Analysis:** Fibonacci retracement, measure, long position, short position (click the entry, then the target; or click twice in one spot for a ready-made one).

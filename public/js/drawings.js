@@ -764,6 +764,12 @@ export class DrawingLayer {
           ['p3', (x1 + this._x(d.p2.time)) / 2, this._y((d.p1.price + d.p2.price) / 2 + off)]);
         break;
       }
+      case 'rect': { // the four corners first (they win where handles overlap), then the middle of each edge
+        const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
+        pts.push(['p1', x1, y1], ['p2', x2, y2], ['c3', x2, y1], ['c4', x1, y2]);
+        if (x2 != null && y2 != null) pts.push(['eT', (x1 + x2) / 2, Math.min(y1, y2)], ['eB', (x1 + x2) / 2, Math.max(y1, y2)], ['eL', Math.min(x1, x2), (y1 + y2) / 2], ['eR', Math.max(x1, x2), (y1 + y2) / 2]);
+        break;
+      }
       default: pts.push(['p1', x1, y1], ['p2', this._x(d.p2.time), this._y(d.p2.price)]);
     }
     return pts.filter(([, x, y]) => x != null && y != null);
@@ -806,6 +812,8 @@ export class DrawingLayer {
         if (!orig[k]) continue;
         item[k] = { time: this.timeFromLogical(this.logicalFromTime(orig[k].time) + dl), price: orig[k].price + dp };
       }
+    } else if (item.type === 'rect' && d.handle !== 'p1' && d.handle !== 'p2') {
+      this._dragRectHandle(item, orig, d.handle, pt);
     } else if (d.handle === 'p3' && (item.type === 'long' || item.type === 'short')) {
       item.p3 = { time: item.p1.time, price: pt.price };
     } else {
@@ -816,6 +824,29 @@ export class DrawingLayer {
       this._setHint(pt.snapped && item[d.handle].price === pt.price ? { time: p.time, price: p.price } : null);
     }
     this._changed(false);
+  }
+
+  /**
+   * A rectangle's other corners (c3 = p2's time with p1's price, c4 = the reverse) and the middle of an edge
+   * (eT, eB, eL, eR) move only the coordinates they stand for. Which of p1 / p2 is the top, bottom, left or
+   * right is taken from the rectangle as it was when the drag began, so dragging across the opposite edge just
+   * turns the rectangle over.
+   */
+  _dragRectHandle(item, orig, handle, pt) {
+    const time = this.timeFromLogical(Math.round(pt.logical)), price = pt.price;
+    const top = orig.p1.price >= orig.p2.price ? 'p1' : 'p2', bottom = top === 'p1' ? 'p2' : 'p1';
+    const left = this.logicalFromTime(orig.p1.time) <= this.logicalFromTime(orig.p2.time) ? 'p1' : 'p2', right = left === 'p1' ? 'p2' : 'p1';
+    const setT = (k, v) => { item[k] = { ...item[k], time: v }; };
+    const setP = (k, v) => { item[k] = { ...item[k], price: v }; };
+    switch (handle) {
+      case 'c3': setT('p2', time); setP('p1', price); break;
+      case 'c4': setT('p1', time); setP('p2', price); break;
+      case 'eT': setP(top, price); break;
+      case 'eB': setP(bottom, price); break;
+      case 'eL': setT(left, time); break;
+      case 'eR': setT(right, time); break;
+    }
+    this._setHint(null);
   }
 
   endDrag() {

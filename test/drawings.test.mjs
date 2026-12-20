@@ -946,6 +946,43 @@ ok('history availability updates when switching symbol contexts and stays read-o
   assert.equal(empty._histories.size, 0, 'reading availability must not create a history');
 });
 
+ok('a rectangle has eight handles: four corners and the middle of each edge', () => {
+  const mk = () => { const l = makeLayer(); const d = place(l, 'rect', { x: 100, y: 300 }, { x: 600, y: 120 }); return [l, d]; };
+  const [l0, d0] = mk();
+  assert.deepEqual(l0._handles(d0).map((h) => h[0]), ['p1', 'p2', 'c3', 'c4', 'eT', 'eB', 'eL', 'eR']);
+  // p1 = (time 10000, price 70), p2 = (time 60000, price 88)
+  let [l, d] = mk();
+  assert.ok(l.beginDrag(600, 300), 'grabs the lower right corner');
+  l.dragMove(700, 400); l.endDrag();
+  assert.deepEqual([d.p1.time, d.p1.price, d.p2.time, d.p2.price], [10000, 60, 70000, 88], 'a corner moves its own time and price');
+  [l, d] = mk();
+  assert.ok(l.beginDrag(100, 120), 'grabs the upper left corner');
+  l.dragMove(50, 100); l.endDrag();
+  assert.deepEqual([d.p1.time, d.p1.price, d.p2.time, d.p2.price], [5000, 70, 60000, 90]);
+  [l, d] = mk();
+  assert.ok(l.beginDrag(350, 120), 'grabs the top edge');
+  l.dragMove(999, 80); l.endDrag();
+  assert.deepEqual([d.p1.time, d.p1.price, d.p2.time, d.p2.price], [10000, 70, 60000, 92], 'an edge changes one side only');
+  [l, d] = mk();
+  assert.ok(l.beginDrag(350, 300), 'grabs the bottom edge');
+  l.dragMove(0, 350); l.endDrag();
+  assert.deepEqual([d.p1.time, d.p1.price, d.p2.time, d.p2.price], [10000, 65, 60000, 88]);
+  [l, d] = mk();
+  assert.ok(l.beginDrag(100, 210), 'grabs the left edge');
+  l.dragMove(200, 0); l.endDrag();
+  assert.deepEqual([d.p1.time, d.p1.price, d.p2.time, d.p2.price], [20000, 70, 60000, 88]);
+  [l, d] = mk();
+  assert.ok(l.beginDrag(600, 210), 'grabs the right edge');
+  l.dragMove(800, 0); l.endDrag();
+  assert.deepEqual([d.p1.time, d.p1.price, d.p2.time, d.p2.price], [10000, 70, 80000, 88]);
+  // Dragged across the opposite edge the rectangle turns over; the grabbed side stays the grabbed side.
+  [l, d] = mk();
+  assert.ok(l.beginDrag(350, 120));
+  l.dragMove(350, 400); l.endDrag();
+  assert.equal(d.p2.price, 60);
+  assert.equal(d.p1.price, 70);
+});
+
 ok('the tools are registered', () => {
   assert.equal(TOOLS.arrowUp.points, 1);
   assert.equal(TOOLS.arrowDown.points, 1);

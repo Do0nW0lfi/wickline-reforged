@@ -67,6 +67,9 @@ export class QuoteList {
     el.addEventListener('dblclick', (e) => {
       const name = e.target.closest('.wl-sec-name');
       if (name) this.editSection(name.closest('.wl-sec').dataset.sec);
+      // The ticker or the name under it (not the flag / note buttons): the company's page.
+      const sym = e.target.closest('.wl-sym');
+      if (sym && !e.target.closest('button')) this.opts.onOpen?.(sym.closest('.wl-row').dataset.sym);
     });
     if (opts.onMove) this.enableDrag();
   }

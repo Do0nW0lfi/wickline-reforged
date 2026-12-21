@@ -469,6 +469,7 @@ export default {
   'fx.title': '価格の横に表示する通貨',
   'fx.off': 'オフ',
   'fx.hint': '描画ツールは、別の通貨で表示されている価格の横に、この通貨での概算値を表示します（レートはYahooまたはECB）。「オフ」にすると表示と描画ツールバーのボタンが消えます。保存すると反映されます。',
+  'company.openTitle': 'ダブルクリック：企業ページ',
   'events.showEarnings': '決算発表日にマーク（E）',
   'events.showDividends': '配当落ち日にマーク（D）',
   'events.hint': 'Wickline サーバー（デスクトップアプリ）と Yahoo Finance の個別株が必要です。マーカーにカーソルを合わせると詳細が表示されます。保存すると反映されます。',

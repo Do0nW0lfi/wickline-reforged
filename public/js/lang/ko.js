@@ -469,6 +469,7 @@ export default {
   'fx.title': '가격 옆에 표시할 통화',
   'fx.off': '끄기',
   'fx.hint': '그리기 도구는 다른 통화로 표시된 가격 옆에 이 통화로 환산한 대략적인 값을 보여 줍니다(환율은 Yahoo 또는 ECB). \'끄기\'를 선택하면 표시와 그리기 도구 모음의 버튼이 사라집니다. 저장하면 적용됩니다.',
+  'company.openTitle': '더블클릭: 기업 페이지',
   'events.showEarnings': '실적 발표일 표시 (E)',
   'events.showDividends': '배당락일 표시 (D)',
   'events.hint': 'Wickline 서버(데스크톱 앱)와 Yahoo Finance의 개별 종목이 필요합니다. 마커에 마우스를 올리면 자세한 내용이 표시됩니다. 저장하면 적용됩니다.',

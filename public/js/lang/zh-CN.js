@@ -469,6 +469,7 @@ export default {
   'fx.title': '价格旁显示的货币',
   'fx.off': '关闭',
   'fx.hint': '绘图在以其他货币报价的价格旁显示该货币的近似值（汇率来自 Yahoo 或欧洲央行）。选择“关闭”将移除这些标注和绘图工具栏中的按钮。保存后生效。',
+  'company.openTitle': '双击：公司页面',
   'events.showEarnings': '标记财报发布日 (E)',
   'events.showDividends': '标记除息日 (D)',
   'events.hint': '需要 Wickline 服务器（桌面应用）和来自 Yahoo Finance 的股票。将鼠标悬停在标记上可查看详情。保存后生效。',

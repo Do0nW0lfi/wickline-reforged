@@ -469,6 +469,7 @@ export default {
   'fx.title': 'Währung neben Kursen',
   'fx.off': 'Aus',
   'fx.hint': 'Zeichnungen zeigen neben Kursen in einer anderen Währung einen ungefähren Wert in dieser Währung (Kurse von Yahoo oder der EZB). „Aus“ entfernt die Angaben und den Knopf in der Zeichenleiste. Gilt nach dem Speichern.',
+  'company.openTitle': 'Doppelklick: Unternehmensseite',
   'events.showEarnings': 'Earnings-Termine markieren (E)',
   'events.showDividends': 'Ex-Dividenden-Tage markieren (D)',
   'events.hint': 'Braucht den Wickline-Server (die Desktop-App) und eine Aktie von Yahoo Finance. Mit der Maus über einen Marker fahren zeigt die Details. Gilt nach dem Speichern.',

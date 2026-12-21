@@ -469,6 +469,7 @@ export default {
   'fx.title': 'Valuta accanto ai prezzi',
   'fx.off': 'Disattivato',
   'fx.hint': 'I disegni mostrano un valore approssimativo in questa valuta accanto ai prezzi quotati in un\'altra (cambi di Yahoo o della BCE). «Disattivato» rimuove le etichette e il pulsante nella barra di disegno. Vale dopo il salvataggio.',
+  'company.openTitle': 'Doppio clic: pagina della società',
   'events.showEarnings': 'Segna le trimestrali (E)',
   'events.showDividends': 'Segna i giorni ex-dividendo (D)',
   'events.hint': 'Richiede il server Wickline (l\'app desktop) e un\'azione di Yahoo Finance. Passa il mouse su un segno per i dettagli. Vale dopo il salvataggio.',

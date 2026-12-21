@@ -14,6 +14,7 @@ import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './en
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
 import { getWatermark, watermarkOptions } from './watermark.js';
 import { nameFor } from './names.js';
+import { openCompanyPage } from './company-link.js';
 import { closeVpPanel, openVpPanel, vpPanelId } from './vp-panel.js';
 import { closeAvwapPanel, openAvwapPanel, avwapPanelId } from './avwap-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
@@ -719,6 +720,9 @@ export class ChartView {
       else if (btn.dataset.act === 'code') this.hooks.onEditScript?.(this, this.live.get(id)?.inst.scriptId);
       else this.openSettings(id, btn);
     };
+    const nameEl = this.q('.lg-title .lg-name'); // double-click: the company's page
+    for (const type of ['mousedown', 'dblclick']) nameEl.addEventListener(type, (e) => e.stopPropagation());
+    nameEl.addEventListener('dblclick', () => openCompanyPage(this.state.symbol));
     const wl = this.q('.lg-wl');
     for (const type of ['mousedown', 'dblclick']) wl.addEventListener(type, (e) => e.stopPropagation());
     wl.addEventListener('click', (e) => { e.stopPropagation(); this.hooks.onWatchlistMenu?.(this, wl); });
@@ -2655,6 +2659,7 @@ export class ChartView {
     const ticker = this.ticker;
     const named = m.name && m.name !== ticker && this.feed;
     this.q('.lg-name').textContent = named ? `${ticker} · ${m.name}` : ticker;
+    this.q('.lg-name').title = t('company.openTitle');
     this.q('.lg-meta').textContent = `${this.tf.label} · ${(this.feed && m.exchange) || sourceName(this.state.symbol)}`;
     this.syncWatchButton();
   }

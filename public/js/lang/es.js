@@ -469,6 +469,7 @@ export default {
   'fx.title': 'Moneda junto a los precios',
   'fx.off': 'Desactivado',
   'fx.hint': 'Los dibujos muestran un valor aproximado en esta moneda junto a los precios cotizados en otra (tipos de Yahoo o del BCE). «Desactivado» quita las etiquetas y el botón de la barra de dibujo. Se aplica al guardar.',
+  'company.openTitle': 'Doble clic: página de la empresa',
   'events.showEarnings': 'Marcar resultados trimestrales (E)',
   'events.showDividends': 'Marcar días ex-dividendo (D)',
   'events.hint': 'Necesita el servidor de Wickline (la app de escritorio) y una acción de Yahoo Finance. Pasa el ratón sobre una marca para ver los detalles. Se aplica al guardar.',

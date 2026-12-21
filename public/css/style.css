@@ -367,6 +367,7 @@ body.popout .hide-popout { display: none; }
 .lg-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .lg-title .lg-name { font-size: 15px; font-weight: 600; color: var(--text-strong); padding-left: 0; }
 .charts:not([data-layout="1"]):not(.has-max) .lg-title .lg-name { font-size: 13px; }
+.lg-title .lg-name { pointer-events: auto; cursor: default; }
 .lg-meta { color: var(--muted); }
 .lg-wl {
   align-self: center; width: 20px; height: 20px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center;

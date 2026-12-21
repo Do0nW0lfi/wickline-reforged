@@ -471,6 +471,7 @@ export default {
   'fx.title': 'Currency beside prices',
   'fx.off': 'Off',
   'fx.hint': 'Drawings show an approximate value in this currency next to prices quoted in another one (rates from Yahoo or the ECB). "Off" removes the tags and the button in the drawing toolbar. Applies when you save.',
+  'company.openTitle': 'Double-click: company page',
   'events.showEarnings': 'Mark earnings reports (E)',
   'events.showDividends': 'Mark ex-dividend days (D)',
   'events.hint': 'Needs the Wickline server (the desktop app) and a stock from Yahoo Finance. Hover a marker for the details. Applies when you save.',

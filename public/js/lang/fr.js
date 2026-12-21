@@ -469,6 +469,7 @@ export default {
   'fx.title': 'Devise à côté des prix',
   'fx.off': 'Désactivé',
   'fx.hint': 'Les dessins affichent une valeur approximative dans cette devise à côté des prix cotés dans une autre (taux Yahoo ou BCE). « Désactivé » supprime les étiquettes et le bouton de la barre de dessin. S\'applique à l\'enregistrement.',
+  'company.openTitle': 'Double-clic : page de la société',
   'events.showEarnings': 'Marquer les publications de résultats (E)',
   'events.showDividends': 'Marquer les dates ex-dividende (D)',
   'events.hint': 'Nécessite le serveur Wickline (l\'application de bureau) et une action de Yahoo Finance. Survolez un repère pour les détails. S\'applique à l\'enregistrement.',

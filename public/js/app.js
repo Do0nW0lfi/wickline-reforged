@@ -26,6 +26,7 @@ import { FavoriteToolsState, FavoriteToolsBar } from './favorite-tools.js';
 import { MiddleMouseEraser } from './middle-mouse-eraser.js';
 import { SymbolSearch } from './search.js';
 import { QuoteList } from './quote-list.js';
+import { openCompanyPage } from './company-link.js';
 import { loadNotes, setNote } from './notes.js';
 import { cleanList, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry } from './watchlist.js';
 import { initSideResize } from './side-resize.js';
@@ -1350,6 +1351,7 @@ const watchlistList = new QuoteList($('#wl-rows'), {
     flags = setFlag(flags, full, id);
     store.set('flags', flags);
   },
+  onOpen: (full) => openCompanyPage(full),
   noteOf: (full) => notes[full] || '',
   onNote: (full, text) => {
     const next = setNote(notes, full, text);

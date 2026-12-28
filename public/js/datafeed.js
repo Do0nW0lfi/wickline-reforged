@@ -554,6 +554,23 @@ export const yahooLive = new YahooLive();
 
 const PRE_MARKET = 0, REGULAR_SESSION = 1, AFTER_HOURS = 2; // Yahoo marketHours; others = overnight
 
+/**
+ * The newest pre-market / after-hours / overnight trade of a US stock, { price, session (0 pre, 2 post, 3 night), time }, or
+ * null (regular session, not a US stock, no server). The live stream only reports trades that happen after the chart opened,
+ * so a chart asks this once when it loads, to show the extended-hours line at once.
+ */
+export async function fetchExtQuote(symbol) {
+  const { source, ticker } = parseSymbol(symbol);
+  if (source !== 'YAHOO' || !hasExtendedHours('', '', ticker)) return null;
+  try {
+    if ((await dataMode()) !== 'server') return null;
+    const rows = await getJson(apiUrl(`api/yahoo/ext?symbols=${encodeURIComponent(ticker)}`));
+    const e = rows?.[0]?.ext;
+    if (!e || !Number.isFinite(e.price)) return null;
+    return { price: e.price, session: e.session === 'pre' ? 0 : e.session === 'post' ? 2 : 3, time: e.time };
+  } catch { return null; }
+}
+
 /** Extended hours: on intraday charts, pre-market, after-hours and overnight trades build candles too. */
 export const extendedHours = {
   get on() { return store.get('extHours', true); },

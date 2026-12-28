@@ -3,7 +3,7 @@
 // Bar replay also lives here: the chart shows history up to a chosen candle and steps forward.
 
 import * as LWC from '../vendor/lightweight-charts.mjs';
-import { createFeed, tfById, parseSymbol, displayTicker, isCryptoSymbol, sourceName } from './datafeed.js';
+import { createFeed, tfById, parseSymbol, displayTicker, isCryptoSymbol, sourceName, fetchExtQuote } from './datafeed.js';
 import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
 import { DrawingLayer, DRAW_COLORS, SYMBOL_SIZE, TOOLS, isSymbol } from './drawings.js';
@@ -1812,6 +1812,12 @@ export class ChartView {
       this.updateTitle();
       this.applyAlertLines();
       this.setExtended(null); // a new symbol starts without an extended-hours price
+      if (!f.ext) { // with extended-hours candles the session is in the chart; otherwise the line shows its latest price at once
+        const sym = this.state.symbol;
+        fetchExtQuote(sym).then((x) => {
+          if (x && this.feed === f && this.state.symbol === sym && !(this.ext && this.ext.time >= x.time)) this.setExtended(x);
+        });
+      }
       for (const e of this.compareEntries.values()) this.loadCompare(e);
       this.hooks.onChange?.(this);
       f.subscribe({
